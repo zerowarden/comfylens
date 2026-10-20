@@ -5,7 +5,9 @@ import sqlite3
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import date
+from types import MappingProxyType
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -42,19 +44,16 @@ from comfylens.collection import (
     HASH,
     MAX_UPLOAD_BYTES,
     CollectionStore,
-    InvalidArchive,
     InvalidInput,
     PromptData,
     UnknownOriginal,
     UnsupportedImage,
     build_draft,
-    export_filename,
-    export_zip,
-    import_zip,
     text_draft,
 )
 from comfylens.extract import prompt_key
 from comfylens.index import file_ops
+from comfylens.shell.archive import InvalidArchive, export_filename, export_zip, import_zip
 
 router = APIRouter(prefix="/api/collection")
 
@@ -127,7 +126,18 @@ async def _receive(
 
 
 def _data(body: PromptInput) -> PromptData:
-    return PromptData(**body.model_dump())
+    return PromptData(
+        title=body.title,
+        positive=body.positive,
+        negative=body.negative,
+        notes=body.notes,
+        source_url=body.source_url,
+        model_family=body.model_family,
+        tags=tuple(body.tags),
+        settings=MappingProxyType(asdict(body.settings)),
+        references=tuple(body.references),
+        attempts=tuple(body.attempts),
+    )
 
 
 @router.get("/prompts", response_model=CollectionList)
@@ -340,7 +350,7 @@ def original_raw(content_hash: str, request: Request) -> dict[str, Any]:
 
 @router.get("/export", response_model=None)
 def export(request: Request) -> FileResponse:
-    """The whole collection as a zip download; see collection.archive."""
+    """The whole collection as a zip download; see shell.archive."""
     store = _store(server_of(request))
     fd, path = tempfile.mkstemp(prefix="comfylens-export-", suffix=".zip")
     try:

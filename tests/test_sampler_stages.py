@@ -12,6 +12,7 @@ from comfylens.api.app import create_app
 from comfylens.config import Config
 from comfylens.db.connection import connect_readonly
 from comfylens.db.read import loras_frame
+from comfylens.extract import stage_prompts, text_encoder
 from comfylens.index.indexer import Indexer
 from comfylens.paths import catalog_path
 from comfylens.warn import Code
@@ -71,7 +72,7 @@ def test_a_pass_through_another_model_names_the_pipeline(config):
     e = krea2_qwen_realism().extract(config)
     assert e.model_family == "krea-2 + qwen-image-2.1"
     # Everything else at image level is the primary stage's.
-    assert (e.base_model, e.clip_type, e.text_encoder) == (
+    assert (e.base_model, e.clip_type, text_encoder(e)) == (
         "krea2_turbo_fp8_scaled",
         "krea2",
         "qwen3vl_4b_fp8_scaled",
@@ -79,8 +80,8 @@ def test_a_pass_through_another_model_names_the_pipeline(config):
     assert e.lora_stack_key == "krea2_darkbrush@0.8"
     assert e.positive_prompt == "a red fox in the snow, muted minimalist sketch style"
     assert e.config_key.startswith('["krea-2 + qwen-image-2.1","krea2_turbo_fp8_scaled",')
-    assert e.stage_prompts == f"{REALISM_PROMPT}\n\nplastic, blur"
-    assert e.warnings == []
+    assert stage_prompts(e) == f"{REALISM_PROMPT}\n\nplastic, blur"
+    assert e.warnings == ()
 
 
 def test_loras_carry_their_stage_and_position_in_its_chain(config):
@@ -98,7 +99,7 @@ def test_hires_fix_on_one_model_keeps_a_plain_family(config):
     assert [s.lora_stack_key for s in e.stages] == ["fox@0.8", "fox@0.8"]
     # The shared LoRA is listed once per stage, each at its place in that stage's chain.
     assert [(u.stage_index, u.position, u.name) for u in e.loras] == [(0, 0, "fox"), (1, 0, "fox")]
-    assert e.stage_prompts is None  # both stages share the primary's prompts
+    assert stage_prompts(e) is None  # both stages share the primary's prompts
 
 
 def test_a_later_stage_can_extend_the_chain(config):

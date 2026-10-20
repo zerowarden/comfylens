@@ -1,21 +1,22 @@
 import io
 import json
 import zipfile
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
 from conftest import golden_png, png_with_text, txt2img_png
 
-from comfylens.collection.archive import (
+from comfylens.collection.drafts import build_draft
+from comfylens.collection.models import PromptSettings, SavedLora
+from comfylens.collection.store import CollectionStore, PromptData
+from comfylens.config import Config
+from comfylens.shell.archive import (
     MANIFEST,
     InvalidArchive,
     export_zip,
     import_zip,
 )
-from comfylens.collection.drafts import build_draft
-from comfylens.collection.models import PromptSettings, SavedLora
-from comfylens.collection.store import CollectionStore, PromptData
-from comfylens.config import Config
 
 ATTEMPT = "a" * 32
 
@@ -32,17 +33,15 @@ def filled(directory: Path, config: Config) -> CollectionStore:
             notes="try at 1.5 MP",
             source_url="https://example.com/x",
             model_family="qwen-image-2.1",
-            tags=["portrait", "warm"],
-            settings=PromptSettings(
-                steps=20, loras=[SavedLora(name="fox", strength_model=0.8)]
-            ).model_dump(),
-            references=[golden, plain],
-            attempts=[ATTEMPT],
+            tags=("portrait", "warm"),
+            settings=asdict(
+                PromptSettings(steps=20, loras=(SavedLora(name="fox", strength_model=0.8),))
+            ),
+            references=(golden, plain),
+            attempts=(ATTEMPT,),
         )
     )
-    store.create(
-        PromptData(title="Text only", positive="a cat", settings=PromptSettings().model_dump())
-    )
+    store.create(PromptData(title="Text only", positive="a cat", settings=asdict(PromptSettings())))
     build_draft(txt2img_png(3), store, config)  # a draft never saved: not exported
     return store
 

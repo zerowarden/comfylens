@@ -16,10 +16,11 @@ from PIL.PngImagePlugin import PngInfo
 
 from comfylens.api.server import Server
 from comfylens.collection.store import CollectionStore
-from comfylens.config import Config, build_config
+from comfylens.config import Config
 from comfylens.db.connection import connect_readonly
 from comfylens.index import file_ops
 from comfylens.paths import catalog_path
+from comfylens.shell.settings import build_config
 
 GOLDEN = Path(__file__).parent / "fixtures" / "golden"
 

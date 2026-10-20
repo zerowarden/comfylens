@@ -5,10 +5,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from comfylens.analytics import SnapshotStore
 from comfylens.api.errors import no_catalog
 from comfylens.collection import CollectionStore
 from comfylens.db import CatalogMissing, connect_readonly
+from comfylens.shell.snapshot import SnapshotStore
 
 # How many memoized search and collection-lookup results to keep, keyed by snapshot revision.
 CACHE_SIZE = 64

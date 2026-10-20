@@ -4,8 +4,8 @@ from typing import Any
 import xxhash
 
 _MODEL_EXTENSIONS = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".sft")
-_ASPECTS = [(1, 1), (4, 5), (3, 4), (2, 3), (9, 16), (9, 21)]
-_ASPECTS += [(h, w) for w, h in _ASPECTS if w != h]
+_ASPECTS = ((1, 1), (4, 5), (3, 4), (2, 3), (9, 16), (9, 21))
+_ASPECTS += tuple((h, w) for w, h in _ASPECTS if w != h)
 _ASPECT_TOLERANCE = 0.03
 _SPACES = re.compile(r"[ \t]+")
 

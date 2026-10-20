@@ -11,12 +11,13 @@ from collections.abc import Callable, Collection, Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
+from enum import StrEnum
 from pathlib import Path
 from time import perf_counter
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict, Unpack
 
 from comfylens import version
-from comfylens.config import Config, resolve_workers
+from comfylens.config import Config
 from comfylens.db import (
     chunks,
     has_fts,
@@ -45,13 +46,30 @@ from comfylens.index.worker import (
 )
 from comfylens.index.write import delete_files, upsert_file, write_parsed, write_reextracted
 from comfylens.paths import catalog_path, lock_path, thumb_path, thumbs_dir
+from comfylens.shell.settings import resolve_workers
 from comfylens.warn import Code
 
 State = Literal["idle", "fixing", "scanning", "processing", "finalizing"]
 
 
+class IndexMode(StrEnum):
+    """How much of the library an index run re-reads."""
+
+    INCREMENTAL = "incremental"
+    FULL = "full"
+    REEXTRACT = "reextract"
+
+
 class UnsafeLocation(RuntimeError):
     """App state would be written inside the library directory."""
+
+
+class StatusChanges(TypedDict, total=False):
+    state: State
+    total: int
+    done: int
+    errors: int
+    started_at: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,17 +152,16 @@ class Indexer:
         self.status = IndexStatus()
         self._on_status = on_status
 
-    def set_status(self, **changes: object) -> None:
-        self.status = replace(self.status, **changes)  # type: ignore[arg-type]
+    def set_status(self, **changes: Unpack[StatusChanges]) -> None:
+        self.status = replace(self.status, **changes)
         if self._on_status is not None:
             self._on_status(self.status)
 
     def run(
-        self, *, full: bool = False, reextract_all: bool = False, reread: Collection[str] = ()
+        self, *, mode: IndexMode = IndexMode.INCREMENTAL, reread: Collection[str] = ()
     ) -> IndexResult:
-        """Index the library. `full` re-reads every file, `reread` the files at these paths;
-        `reextract_all` re-extracts every unchanged file from raw JSON. Raises IndexLocked when
-        another process is indexing."""
+        """Index the library. `mode` chooses how much is re-read; `reread` names extra paths.
+        Raises IndexLocked when another process is indexing."""
         catalog_file, thumbs = catalog_path(self.root), thumbs_dir()
         for location in (catalog_file.parent, thumbs):
             if location.resolve().is_relative_to(self.root):
@@ -155,8 +172,8 @@ class Indexer:
                 return self._run(
                     catalog.conn,
                     thumbs,
-                    reread=None if full else frozenset(reread),
-                    reextract_all=reextract_all or catalog.stale,
+                    reread=None if mode is IndexMode.FULL else frozenset(reread),
+                    reextract_all=mode is IndexMode.REEXTRACT or catalog.stale,
                 )
             finally:
                 catalog.conn.close()

@@ -6,8 +6,9 @@ ComfyUI executes only ancestors of output nodes, so only those contribute to sta
 import heapq
 import re
 from collections import deque
-from collections.abc import Collection, Iterable
-from dataclasses import dataclass, field
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
 
 from comfylens.graph.model import Graph, Link
 from comfylens.warn import Code, Warn
@@ -27,13 +28,13 @@ class Switch:
     soft: bool = False  # an unconnected selected input falls back to the other one
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class Reachability:
-    outputs: list[str]
-    reachable: set[str]
-    order: list[str]  # reachable nodes in topological order
-    rank: dict[str, int]  # node id -> position in `order`
-    warnings: list[Warn] = field(default_factory=list)
+    outputs: tuple[str, ...]
+    reachable: frozenset[str]
+    order: tuple[str, ...]  # reachable nodes in topological order
+    rank: Mapping[str, int]  # node id -> position in `order`
+    warnings: tuple[Warn, ...] = ()
 
 
 def upstream(graph: Graph, node_id: str) -> Iterable[Link]:
@@ -50,15 +51,13 @@ def analyze_reachability(
     output_classes: Collection[str],
     output_name_regex: re.Pattern[str],
     sampler_classes: Collection[str],
-    inactive: Collection[tuple[str, str]] = (),
 ) -> Reachability:
     """Raises GraphCycle when the reachable nodes cannot be ordered.
 
-    `inactive` holds the links a constant switch left unevaluated (see extract.switches);
-    every upstream walk skips them.
+    `graph.inactive` holds the links a constant switch left unevaluated (see
+    extract.switches); every upstream walk skips them.
     """
     warnings: list[Warn] = []
-    graph.inactive = set(inactive)
     outputs = sorted(
         n.id
         for n in graph.nodes.values()
@@ -85,7 +84,9 @@ def analyze_reachability(
             )
         )
     rank = {n: i for i, n in enumerate(order)}
-    return Reachability(outputs, reachable, order, rank, warnings)
+    return Reachability(
+        tuple(outputs), frozenset(reachable), tuple(order), MappingProxyType(rank), tuple(warnings)
+    )
 
 
 def _ancestors(graph: Graph, roots: Iterable[str]) -> set[str]:

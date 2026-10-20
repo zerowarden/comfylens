@@ -1,20 +1,20 @@
 """Walk upstream from a sampler's model input to the base model loader."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from comfylens.extract.registry import REGISTRY, Entry, Role
 from comfylens.extract.switches import follow
 from comfylens.extract.values import read_float
-from comfylens.graph import Graph, Link, Node
+from comfylens.graph import Graph, Link, Node, input_link
 from comfylens.warn import Code, Warn
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class ModelChain:
     loader: Node | None = None  # the base model loader
-    lora_nodes: list[str] = field(default_factory=list)  # from the loader outward
+    lora_nodes: tuple[str, ...] = ()  # from the loader outward
     shift: float | None = None
-    warnings: list[Warn] = field(default_factory=list)
+    warnings: tuple[Warn, ...] = ()
 
 
 def trace_model(graph: Graph, link: Link | None, sampler_id: str) -> ModelChain:
@@ -24,12 +24,13 @@ def trace_model(graph: Graph, link: Link | None, sampler_id: str) -> ModelChain:
     unknown = [
         Warn(Code.UNKNOWN_MODEL_PATCH, node.id, f"{node.class_type} passes the model on")
         for node, entry in passed
-        if _role(entry) not in (Role.LORA, Role.MODEL_PATCH) and node.link("model") is not None
+        if _role(entry) not in (Role.LORA, Role.MODEL_PATCH)
+        and input_link(node, "model") is not None
     ]
     last_id = passed[-1][0].id if passed else sampler_id
     return ModelChain(
         loader=end[0] if end and end[1] is Role.MODEL_LOADER else None,
-        lora_nodes=[node.id for node, entry in reversed(passed) if _role(entry) is Role.LORA],
+        lora_nodes=tuple(node.id for node, entry in reversed(passed) if _role(entry) is Role.LORA),
         # The patch nearest the sampler is the one in effect.
         shift=next(
             (
@@ -39,7 +40,7 @@ def trace_model(graph: Graph, link: Link | None, sampler_id: str) -> ModelChain:
             ),
             None,
         ),
-        warnings=[*unknown, *_end_warnings(end, last_id)],
+        warnings=(*unknown, *_end_warnings(end, last_id)),
     )
 
 
@@ -61,10 +62,10 @@ def _until_loader(
     return passed, None
 
 
-def _end_warnings(end: tuple[Node, Role] | None, last_id: str) -> list[Warn]:
+def _end_warnings(end: tuple[Node, Role] | None, last_id: str) -> tuple[Warn, ...]:
     if end is None:
-        return [Warn(Code.MODEL_CHAIN_BROKEN, last_id, "model chain ends before a model loader")]
+        return (Warn(Code.MODEL_CHAIN_BROKEN, last_id, "model chain ends before a model loader"),)
     node, role = end
     if role is Role.SWITCH:  # a computed condition: the chain cannot be followed
-        return [Warn(Code.MODEL_CHAIN_BROKEN, node.id, "a switch chooses the model at run time")]
-    return []
+        return (Warn(Code.MODEL_CHAIN_BROKEN, node.id, "a switch chooses the model at run time"),)
+    return ()

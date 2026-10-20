@@ -1,5 +1,7 @@
 from graph_builder import basic_txt2img
 
+from comfylens.extract import text_encoder
+
 SHA = "D22BC0FC91F29D00BF88AEFCA945C5BB16F6DE426DB9025788902C04E45AC099"
 
 
@@ -26,8 +28,8 @@ def test_text_encoder_through_lora_to_dual_clip_loader(config):
     g.prompt["5"]["inputs"]["clip"] = ["20", 1]
     g.prompt["7"]["inputs"]["model"] = ["20", 0]
     e = g.extract(config)
-    assert e.text_encoders == ["clip_l", "t5xxl_fp16"]
-    assert e.text_encoder == "clip_l + t5xxl_fp16"
+    assert e.text_encoders == ("clip_l", "t5xxl_fp16")
+    assert text_encoder(e) == "clip_l + t5xxl_fp16"
     assert e.clip_type == "flux"
 
 
@@ -39,7 +41,7 @@ def test_checkpoint_is_model_text_encoder_and_vae(config):
         g.prompt[encoder]["inputs"]["clip"] = ["1", 1]
     g.prompt["8"]["inputs"]["vae"] = ["1", 2]
     e = g.extract(config)
-    assert (e.base_model, e.text_encoder, e.vae) == ("juggernaut", "juggernaut", "juggernaut")
+    assert (e.base_model, text_encoder(e), e.vae) == ("juggernaut", "juggernaut", "juggernaut")
     assert e.clip_type is None
     assert e.model_family == "unknown"
 
@@ -87,4 +89,4 @@ def test_vae_through_a_pass_through_node(config):
     g.prompt["7"]["inputs"]["model"] = ["30", 1]
     g.prompt["8"]["inputs"]["vae"] = ["30", 3]
     e = g.extract(config)
-    assert (e.base_model, e.text_encoder, e.vae) == ("aio", "aio", "aio")
+    assert (e.base_model, text_encoder(e), e.vae) == ("aio", "aio", "aio")

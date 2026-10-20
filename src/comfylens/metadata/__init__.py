@@ -6,7 +6,16 @@ from comfylens.metadata.png import SIGNATURE, read_png
 from comfylens.metadata.rewrite import CannotRewrite, replace_png_texts
 from comfylens.metadata.strip import CannotStrip, strip_metadata
 from comfylens.metadata.tags import CannotTag, hash_content, write_tags
-from comfylens.metadata.types import Format, RawMetadata, Scan, Status, is_api_node
+from comfylens.metadata.types import (
+    Format,
+    MetadataError,
+    RawMetadata,
+    Scan,
+    Status,
+    is_api_node,
+    status,
+    status_of,
+)
 from comfylens.metadata.xmp import MAX_TAG_LENGTH, MAX_TAGS
 
 __all__ = [
@@ -16,6 +25,7 @@ __all__ = [
     "CannotStrip",
     "CannotTag",
     "Format",
+    "MetadataError",
     "RawMetadata",
     "Status",
     "UnsupportedFormat",
@@ -24,17 +34,32 @@ __all__ = [
     "is_api_node",
     "read_metadata",
     "replace_png_texts",
+    "status",
+    "status_of",
     "strip_metadata",
     "write_tags",
 ]
 
 
-class UnsupportedFormat(ValueError):
+class UnsupportedFormat(MetadataError):
     """Neither a PNG nor a JPEG."""
 
 
 def read_metadata(data: bytes | memoryview) -> RawMetadata:
-    """Detect the format from the content, scan it, and classify every text payload."""
+    """Detect the format from the content, scan it, and classify every text payload.
+
+    Raises:
+        MetadataError: the bytes are not a readable PNG or JPEG.
+    """
+    try:
+        return _read_metadata(data)
+    except MetadataError:
+        raise
+    except (ValueError, OSError) as e:
+        raise MetadataError(str(e)) from e
+
+
+def _read_metadata(data: bytes | memoryview) -> RawMetadata:
     head = bytes(data[:8])
     if head == SIGNATURE:
         scan = read_png(data)
@@ -57,6 +82,7 @@ def read_metadata(data: bytes | memoryview) -> RawMetadata:
         workflow=found.workflow,
         warnings=scan.warnings + found.warnings,
         tags=scan.tags,
+        status=status_of(found.api_prompt, found.workflow, found.kinds),
     )
 
 

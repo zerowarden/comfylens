@@ -5,6 +5,7 @@ the archive's shape stays next to the prompt validation it relies on.
 """
 
 import json
+from types import MappingProxyType
 from typing import Any
 
 from comfylens.collection.prompts import PromptsMixin
@@ -93,8 +94,8 @@ class ArchiveRowsMixin(PromptsMixin):
                     notes=p["notes"],
                     source_url=p["source_url"],
                     model_family=p["model_family"],
-                    tags=p["tags"],
-                    settings=p["settings"],
+                    tags=tuple(p["tags"]),
+                    settings=MappingProxyType(dict(p["settings"])),
                 )
                 clean, _, _ = self._validated(data)
                 prompt_id = conn.execute(

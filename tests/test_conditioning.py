@@ -21,7 +21,7 @@ def test_conditioning_zero_out(config):
     g.prompt["7"]["inputs"]["negative"] = ["10", 0]
     e = g.extract(config)
     assert e.negative_prompt == ""
-    assert e.warnings == []
+    assert e.warnings == ()
 
 
 def test_conditioning_combine_with_two_texts(config):
@@ -94,7 +94,7 @@ def test_qwen_encoder_slot_map(config):
     e = g.extract(config)
     assert (e.positive_prompt, e.negative_prompt) == ("make it a photo", "blur")
     assert e.latent_source == "TextEncodeQwenImage21"
-    assert e.warnings == []
+    assert e.warnings == ()
 
 
 def test_clip_text_encode_flux_guidance_is_a_fallback(config):

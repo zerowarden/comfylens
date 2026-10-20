@@ -7,7 +7,7 @@ are not identifiers ("images.image_1", "lora_1" dicts are fine) go in `inputs=`.
 from typing import Any
 
 from comfylens.config import Config
-from comfylens.extract.pipeline import extract_outcome
+from comfylens.extract.pipeline import extract_prompt
 from comfylens.extract.types import Extraction
 from comfylens.graph.model import Graph
 from comfylens.graph.reachability import Reachability
@@ -39,10 +39,7 @@ class GraphBuilder:
         return self.run(config)[2]
 
     def run(self, config: Config) -> tuple[Graph, Reachability, Extraction]:
-        out = extract_outcome(self.prompt, config)
-        assert out.graph is not None and out.reach is not None and out.extraction is not None, (
-            out.error
-        )
+        out = extract_prompt(self.prompt, config)
         return out.graph, out.reach, out.extraction
 
 

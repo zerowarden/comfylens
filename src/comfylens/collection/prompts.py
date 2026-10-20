@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import uuid
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from comfylens.collection.models import MAX_TITLE
@@ -21,13 +22,13 @@ from comfylens.extract import prompt_key
 
 
 class PromptsMixin(_StoreBase):
-    def _validated(self, data: PromptData) -> tuple[PromptData, list[str], list[str]]:
+    def _validated(self, data: PromptData) -> tuple[PromptData, tuple[str, ...], tuple[str, ...]]:
         title = data.title.strip()
         if not title or len(title) > MAX_TITLE:
             raise InvalidInput(f"title: 1 to {MAX_TITLE} characters")
         tags = normalize_tags(data.tags)
         references = _check_hashes(data.references)
-        attempts = [h for h in _check_hashes(data.attempts) if h not in references]
+        attempts = tuple(h for h in _check_hashes(data.attempts) if h not in references)
         clean = PromptData(
             title=title,
             positive=data.positive,
@@ -41,7 +42,7 @@ class PromptsMixin(_StoreBase):
         return clean, references, attempts
 
     @staticmethod
-    def _check_references(conn: sqlite3.Connection, references: list[str]) -> None:
+    def _check_references(conn: sqlite3.Connection, references: Sequence[str]) -> None:
         for h in references:
             if conn.execute("SELECT 1 FROM originals WHERE content_hash = ?", (h,)).fetchone():
                 continue
@@ -51,9 +52,9 @@ class PromptsMixin(_StoreBase):
     def _write_children(
         conn: sqlite3.Connection,
         prompt_id: int,
-        tags: list[str],
-        references: list[str],
-        attempts: list[str],
+        tags: Sequence[str],
+        references: Sequence[str],
+        attempts: Sequence[str],
     ) -> None:
         now = _now()
         conn.execute("DELETE FROM prompt_tags WHERE prompt_id = ?", (prompt_id,))
@@ -77,7 +78,9 @@ class PromptsMixin(_StoreBase):
         PromptsMixin._add_attempts(conn, prompt_id, attempts, now)
 
     @staticmethod
-    def _add_attempts(conn: sqlite3.Connection, prompt_id: int, hashes: list[str], now: int) -> int:
+    def _add_attempts(
+        conn: sqlite3.Connection, prompt_id: int, hashes: Sequence[str], now: int
+    ) -> int:
         start = conn.execute(
             "SELECT COALESCE(MAX(position) + 1, 0) FROM prompt_images"
             " WHERE prompt_id = ? AND role = 'attempt'",
@@ -136,7 +139,7 @@ class PromptsMixin(_StoreBase):
             d.notes,
             d.source_url,
             d.model_family,
-            json.dumps(d.settings),
+            json.dumps(dict(d.settings)),
         )
 
     def delete(self, prompt_id: int) -> bool:
@@ -146,7 +149,7 @@ class PromptsMixin(_StoreBase):
                 self._bump(conn)
         return cursor.rowcount > 0
 
-    def link_attempts(self, prompt_id: int, hashes: list[str]) -> int | None:
+    def link_attempts(self, prompt_id: int, hashes: Sequence[str]) -> int | None:
         """Link library images by content hash; returns how many were new, None if unknown."""
         hashes = _check_hashes(hashes)
         with self._connect() as conn, transaction(conn):
@@ -158,7 +161,7 @@ class PromptsMixin(_StoreBase):
                 self._bump(conn)
         return added
 
-    def rehash_attempts(self, renamed: dict[str, str], keep: set[str]) -> None:
+    def rehash_attempts(self, renamed: Mapping[str, str], keep: Collection[str]) -> None:
         """Follow library files whose content hash changed: each attempt link to an old hash
         gains its new one, and loses the old one unless a file in `keep` still has it."""
         if not renamed:
@@ -176,7 +179,7 @@ class PromptsMixin(_StoreBase):
             )
             self._bump(conn)
 
-    def unlink_attempts(self, prompt_id: int, hashes: list[str]) -> bool:
+    def unlink_attempts(self, prompt_id: int, hashes: Sequence[str]) -> bool:
         """Remove attempt links (references stay); False if the prompt is unknown."""
         hashes = _check_hashes(hashes)
         with self._connect() as conn, transaction(conn):

@@ -1,6 +1,5 @@
 """`inspect` rendered with Rich: the file's raw keys, graph, extraction and warnings."""
 
-import itertools
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
@@ -16,6 +15,7 @@ from comfylens.extract import (
     LoraUse,
     SamplerStage,
     size_facts,
+    text_encoder,
     unregistered,
 )
 from comfylens.graph import Graph, Reachability
@@ -28,10 +28,6 @@ def render_analysis(
 ) -> None:
     status_style = {"ok": "green", "partial": "yellow"}.get(a.status, "red")
     console.print(f"[bold]{escape(str(path))}[/]  [{status_style}]{a.status}[/]")
-    if a.error:
-        console.print(f"[red]{escape(a.error)}[/]")
-    if a.raw is None:
-        return
     sections = [
         *_raw_sections(a.raw),
         *(_graph_sections(a.graph, a.reach, output_classes) if a.graph and a.reach else []),
@@ -53,8 +49,10 @@ def _cell(value: object) -> str:
 
 def _filled(table: Table, rows: Iterable[Sequence[object]], dim: Iterable[bool] = ()) -> Table:
     """`table` with `rows` added, each cell escaped; a true `dim` entry dims its row."""
-    for row, faint in itertools.zip_longest(rows, dim, fillvalue=False):
-        table.add_row(*map(_cell, row), style="dim" if faint else None)  # type: ignore[arg-type]
+    row_list, dim_list = list(rows), list(dim)
+    for index, row in enumerate(row_list):
+        faint = dim_list[index] if index < len(dim_list) else False
+        table.add_row(*(_cell(value) for value in row), style="dim" if faint else None)
     return table
 
 
@@ -90,7 +88,7 @@ def _graph_sections(
     return [nodes, *note]
 
 
-def _warnings_table(warnings: list[Warn]) -> Table:
+def _warnings_table(warnings: Sequence[Warn]) -> Table:
     return _filled(
         _table("code", "node", "message", title="Warnings"),
         ((w.code, w.node_id or "", w.message) for w in warnings),
@@ -182,14 +180,15 @@ def _lora_state(u: LoraUse) -> str:
 
 
 _SETTINGS = (
-    "model_family", "base_model", "text_encoder", "clip_type", "vae", "guidance", "shift",
+    "model_family", "base_model", "clip_type", "vae", "guidance", "shift",
     "latent_source", "batch_size", "lora_stack_key", "config_key", "generation_key",
 )  # fmt: skip
 
 
 def _settings_table(e: Extraction) -> Table:
     table = Table(show_header=False, title="Settings", title_justify="left")
-    return _filled(table, ((name, getattr(e, name)) for name in _SETTINGS))
+    rows = (("text_encoder", text_encoder(e)), *((name, getattr(e, name)) for name in _SETTINGS))
+    return _filled(table, rows)
 
 
 def _prompts(e: Extraction) -> list[RenderableType]:

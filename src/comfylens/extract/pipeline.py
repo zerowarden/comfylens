@@ -1,6 +1,7 @@
-"""Bytes -> RawMetadata -> Graph -> Extraction, with per-stage error capture."""
+"""Bytes -> RawMetadata -> Graph -> Extraction, with extraction errors raised."""
 
-from dataclasses import dataclass, field, replace
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
 from comfylens.config import Config
@@ -18,90 +19,102 @@ from comfylens.extract.loras import collect_loras
 from comfylens.extract.model_chain import ModelChain, trace_model
 from comfylens.extract.normalize import model_stem
 from comfylens.extract.registry import REGISTRY, SAMPLER_CLASSES, SWITCHES, Role
-from comfylens.extract.samplers import StageTrace, stage_nodes, trace_stages
+from comfylens.extract.samplers import StageTrace, first_link, stage_nodes, trace_stages
 from comfylens.extract.switches import inactive_inputs
 from comfylens.extract.types import Extraction, LoraUse, SamplerStage
 from comfylens.extract.values import as_str
-from comfylens.graph import Graph, GraphCycle, Reachability, analyze_reachability, parse_graph
+from comfylens.graph import (
+    Graph,
+    GraphCycle,
+    Reachability,
+    analyze_reachability,
+    input_literal,
+    parse_graph,
+    with_inactive,
+)
 from comfylens.metadata import RawMetadata, Status, read_metadata
 from comfylens.warn import Code, Warn
 
 
-@dataclass(slots=True)
-class Outcome:
-    """Extraction from an API prompt. Parts after a failed stage are None."""
-
-    status: Status  # ok, or error
-    error: str | None = None  # "<exception type>: <message>" when status is error
-    graph: Graph | None = None
-    reach: Reachability | None = None
-    extraction: Extraction | None = None
-    warnings: list[Warn] = field(default_factory=list)  # extraction stage only
+class ExtractionError(ValueError):
+    """The API prompt is structurally valid JSON but cannot be extracted safely."""
 
 
-def extract_outcome(api_prompt: dict[str, Any], config: Config) -> Outcome:
-    """Never raises: a cycle or any other failure becomes status `error`."""
-    out = Outcome("ok")
+@dataclass(frozen=True, slots=True)
+class ExtractionResult:
+    """A successful graph analysis and the extraction derived from it."""
+
+    graph: Graph
+    reach: Reachability
+    extraction: Extraction
+    warnings: tuple[Warn, ...]
+
+
+def extract_prompt(api_prompt: Mapping[str, Any], config: Config) -> ExtractionResult:
+    """Extract one API prompt.
+
+    Raises:
+        GraphCycle: the reachable graph contains a cycle.
+        ExtractionError: the prompt cannot be interpreted as a ComfyUI graph.
+    """
     try:
-        out.graph = parse_graph(api_prompt)
-        out.reach = analyze_reachability(
-            out.graph,
+        graph = parse_graph(api_prompt)
+        active = with_inactive(graph, frozenset(inactive_inputs(graph, SWITCHES)))
+        reach = analyze_reachability(
+            active,
             config.graph.output_classes,
             config.graph.output_name_regex,
             SAMPLER_CLASSES,
-            inactive_inputs(out.graph, SWITCHES),
         )
-        out.extraction = extract(out.graph, out.reach, api_prompt, config)
-    except GraphCycle as e:
-        out.status, out.error = "error", f"GRAPH_CYCLE: {e}"
-        out.warnings.append(Warn(Code.GRAPH_CYCLE, None, str(e)))
-    except Exception as e:
-        out.status, out.error = "error", describe(e)
-        out.warnings = list(out.reach.warnings) if out.reach else []
-    else:
-        out.warnings = out.extraction.warnings
-    return out
+        extraction = extract(active, reach, api_prompt, config)
+    except GraphCycle:
+        raise
+    except (KeyError, IndexError, TypeError, ValueError) as e:
+        raise ExtractionError(f"{type(e).__name__}: {e}") from e
+    return ExtractionResult(active, reach, extraction, extraction.warnings)
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class Analysis:
-    """Everything known about one file's bytes. Parts after a failed stage are None."""
+    """Everything known about one file. Graph fields are None without an API prompt."""
 
     status: Status
-    error: str | None = None
-    raw: RawMetadata | None = None
+    raw: RawMetadata
     graph: Graph | None = None
     reach: Reachability | None = None
     extraction: Extraction | None = None
-    warnings: list[Warn] = field(default_factory=list)
+    warnings: tuple[Warn, ...] = ()
 
 
 def analyze(data: bytes | memoryview, config: Config) -> Analysis:
-    """Read and extract one file. Never raises: failures become status `error`."""
-    try:
-        raw = read_metadata(data)
-    except Exception as e:
-        return Analysis("error", describe(e))
+    """Read and extract one file.
+
+    Raises:
+        MetadataError: the bytes are not a readable PNG or JPEG.
+        GraphCycle: the API prompt's reachable graph contains a cycle.
+        ExtractionError: the API prompt cannot be interpreted as a ComfyUI graph.
+    """
+    raw = read_metadata(data)
     if raw.api_prompt is None:
-        return Analysis(raw.status, raw=raw, warnings=list(raw.warnings))
-    out = extract_outcome(raw.api_prompt, config)
+        return Analysis(raw.status, raw, warnings=raw.warnings)
+    result = extract_prompt(raw.api_prompt, config)
     return Analysis(
-        out.status,
-        out.error,
+        raw.status,
         raw,
-        out.graph,
-        out.reach,
-        out.extraction,
-        raw.warnings + out.warnings,
+        result.graph,
+        result.reach,
+        result.extraction,
+        raw.warnings + result.warnings,
     )
 
 
 def describe(e: Exception) -> str:
+    """A stable `Type: message` string for catalog error columns."""
     return f"{type(e).__name__}: {e}"
 
 
 def extract(
-    graph: Graph, reach: Reachability, api_prompt: dict[str, Any], config: Config
+    graph: Graph, reach: Reachability, api_prompt: Mapping[str, Any], config: Config
 ) -> Extraction:
     warnings = list(reach.warnings)
     decimals = config.analysis.config_round_decimals
@@ -110,14 +123,14 @@ def extract(
     if not traces:
         warnings.append(Warn(Code.NO_SAMPLER, None, "no reachable sampler node"))
 
-    chains = [trace_model(graph, t.first("model"), t.stage.node_id) for t in traces]
+    chains = [trace_model(graph, first_link(t, "model"), t.stage.node_id) for t in traces]
     for chain in chains:
-        warnings += chain.warnings
+        warnings.extend(chain.warnings)
     loras, lora_warnings = collect_loras(graph, chains, config.lora.step_suffix_regex)
-    warnings += lora_warnings
+    warnings.extend(lora_warnings)
 
     stages: list[SamplerStage] = []
-    encoders: list[list[str]] = []  # text encoder stems, per stage
+    encoders: list[tuple[str, ...]] = []  # text encoder stems, per stage
     for trace, chain in zip(traces, chains, strict=True):
         index = trace.stage.index
         identity = _identity(
@@ -129,14 +142,14 @@ def extract(
             stage_nodes(graph, trace.stage.node_id),
             [u for u in loras if u.stage_index == index],
         )
-        warnings += identity.warnings
+        warnings.extend(identity.warnings)
         encoders.append(identity.text_encoders)
         stages.append(replace(trace.stage, **identity.fields))
     primary = stages[0] if stages else None
 
     if primary is None:
         generator = _generator_prompt(graph, reach)
-        warnings += generator.warnings if generator else []
+        warnings.extend(generator.warnings if generator else ())
         positive = generator.prompt if generator else None
         family = match_family(
             config.families,
@@ -155,32 +168,32 @@ def extract(
     guidance = primary.guidance if primary else None
     shift = primary.shift if primary else None
     return Extraction(
-        stages=stages,
+        stages=tuple(stages),
         model_family=family,
         base_model=base_model,
-        text_encoders=encoders[0] if encoders else [],
+        text_encoders=encoders[0] if encoders else (),
         clip_type=primary.clip_type if primary else None,
         vae=components.vae(graph, reach),
-        loras=loras,
+        loras=tuple(loras),
         positive_prompt=positive,
         negative_prompt=primary.negative_prompt if primary else None,
         guidance=guidance,
         shift=shift,
         latent_source=latent_source,
         batch_size=batch_size,
-        input_images=components.input_images(graph, reach),
+        input_images=tuple(components.input_images(graph, reach)),
         lora_stack_key=stack_key,
         config_key=config_key(family, base_model, stack_key, primary, guidance, shift, decimals),
         generation_key=generation_key(api_prompt),
-        warnings=list(dict.fromkeys(warnings)),  # stages sharing a chain repeat its warnings
+        warnings=tuple(dict.fromkeys(warnings)),  # stages sharing a chain repeat its warnings
     )
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class _Identity:
-    fields: dict[str, Any]  # SamplerStage fields beyond the sampler's own
-    text_encoders: list[str]
-    warnings: list[Warn]
+    fields: Mapping[str, Any]  # SamplerStage fields beyond the sampler's own
+    text_encoders: tuple[str, ...]
+    warnings: tuple[Warn, ...]
 
 
 def _identity(
@@ -189,8 +202,8 @@ def _identity(
     trace: StageTrace,
     chain: ModelChain,
     config: Config,
-    nodes: set[str],
-    loras: list[LoraUse],
+    nodes: Collection[str],
+    loras: Sequence[LoraUse],
 ) -> _Identity:
     """What one stage ran with: model, text encoder, LoRAs, prompts and guidance."""
     positive = trace_side(graph, reach, trace.links.get("positive", []))
@@ -220,7 +233,7 @@ def _identity(
         "shift": chain.shift,
         "latent_source": latent_source,
     }
-    return _Identity(fields, text_encoders, positive.warnings + negative.warnings)
+    return _Identity(fields, tuple(text_encoders), tuple(positive.warnings + negative.warnings))
 
 
 def _loader(chain: ModelChain) -> tuple[str | None, str | None]:
@@ -228,13 +241,13 @@ def _loader(chain: ModelChain) -> tuple[str | None, str | None]:
     if chain.loader is None:
         return None, None
     entry = REGISTRY[chain.loader.class_type]
-    return entry.kind, as_str(chain.loader.literal(entry.names[0]))
+    return entry.kind, as_str(input_literal(chain.loader, entry.names[0]))
 
 
 def _pipeline_family(
     graph: Graph,
     reach: Reachability,
-    stages: list[SamplerStage],
+    stages: Sequence[SamplerStage],
     primary_chain: ModelChain,
     config: Config,
 ) -> str:
@@ -267,21 +280,20 @@ def _generator_prompt(graph: Graph, reach: Reachability) -> SideTrace | None:
     ]
     if not generators:
         return None
-    side = SideTrace()
-    texts = []
+    warnings: list[Warn] = []
+    texts: list[str] = []
     for node, entry in generators:
         generated: list[str] = []
         text = strings.resolve(graph, node.inputs.get(entry.fields["prompt"]), generated=generated)
-        side.warnings += generated_warnings(graph, generated)
+        warnings += generated_warnings(graph, generated)
         if text is None:
-            side.warnings.append(Warn(Code.PROMPT_UNRESOLVED, node.id, "no prompt text"))
+            warnings.append(Warn(Code.PROMPT_UNRESOLVED, node.id, "no prompt text"))
         elif text.strip():
             texts.append(text)
     if len(texts) > 1:
         message = f"{len(texts)} prompt sources joined"
-        side.warnings.append(Warn(Code.MULTIPLE_PROMPT_SOURCES, None, message))
-    side.prompt = "\n\n".join(texts) if texts else None
-    return side
+        warnings.append(Warn(Code.MULTIPLE_PROMPT_SOURCES, None, message))
+    return SideTrace(prompt="\n\n".join(texts) if texts else None, warnings=tuple(warnings))
 
 
 def _first[T](values: list[T | None]) -> T | None:

@@ -4,14 +4,23 @@ Each function also runs in-process when the indexer uses a single worker.
 """
 
 import json
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter
-from typing import Literal
+from types import MappingProxyType
+from typing import Any, Literal
 
 from comfylens.config import Config
-from comfylens.extract import Extraction, Outcome, describe, extract_outcome
-from comfylens.metadata import Format, Status, hash_content, read_metadata
+from comfylens.extract import (
+    Extraction,
+    ExtractionError,
+    ExtractionResult,
+    describe,
+    extract_prompt,
+)
+from comfylens.graph import GraphCycle
+from comfylens.metadata import Format, MetadataError, Status, hash_content, read_metadata
 from comfylens.paths import thumb_path
 from comfylens.thumbs import make_thumbnail
 from comfylens.warn import Code, Warn
@@ -45,18 +54,18 @@ class ThumbJob:
 ThumbOutcome = Literal["written", "exists", "failed"]
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class Extracted:
     """The extraction-derived part of a file, shared by full processing and re-extraction."""
 
     status: Status
     error: str | None = None
     extraction: Extraction | None = None
-    nodes: list[tuple[str, str, bool]] = field(default_factory=list)  # id, class, reachable
-    warnings: list[Warn] = field(default_factory=list)  # extraction stage only
+    nodes: tuple[tuple[str, str, bool], ...] = ()  # id, class, reachable
+    warnings: tuple[Warn, ...] = ()  # extraction stage only
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class ParsedFile:
     job: Job
     content_hash: str  # "" when the file could not be read
@@ -64,18 +73,18 @@ class ParsedFile:
     width: int | None
     height: int | None
     extracted: Extracted
-    texts: dict[str, str] = field(default_factory=dict)
-    sources: dict[str, str] = field(default_factory=dict)
+    texts: Mapping[str, str] = MappingProxyType({})
+    sources: Mapping[str, str] = MappingProxyType({})
     prompt_key: str | None = None
     workflow_key: str | None = None
-    tags: list[str] = field(default_factory=list)
-    read_warnings: list[Warn] = field(default_factory=list)  # reading and thumbnail stages
+    tags: tuple[str, ...] = ()
+    read_warnings: tuple[Warn, ...] = ()  # reading and thumbnail stages
     seconds_metadata: float = 0.0
     seconds_thumbnail: float = 0.0
     thumbnail_written: bool = False
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class Reextracted:
     file_id: int
     extracted: Extracted
@@ -94,15 +103,16 @@ def process_file(job: Job, settings: Settings) -> ParsedFile:
 
     try:
         raw = read_metadata(data)
-    except Exception as e:
+    except MetadataError as e:
         parsed = ParsedFile(
             job, content_hash, fallback, None, None, Extracted("error", describe(e))
         )
     else:
-        if raw.api_prompt is None:
-            extracted = Extracted(raw.status)
-        else:
-            extracted = _extracted(extract_outcome(raw.api_prompt, settings.config))
+        extracted = (
+            Extracted(raw.status)
+            if raw.api_prompt is None
+            else _extracted_or_error(raw.api_prompt, settings.config)
+        )
         parsed = ParsedFile(
             job,
             content_hash,
@@ -115,17 +125,23 @@ def process_file(job: Job, settings: Settings) -> ParsedFile:
             prompt_key=raw.api_prompt_key,
             workflow_key=raw.workflow_key,
             tags=raw.tags,
-            read_warnings=list(raw.warnings),
+            read_warnings=raw.warnings,
         )
-    parsed.seconds_metadata = perf_counter() - start
+    parsed = replace(parsed, seconds_metadata=perf_counter() - start)
 
     start = perf_counter()
     try:
-        parsed.thumbnail_written = _thumbnail(data, content_hash, settings)
-    except Exception as e:
-        parsed.read_warnings.append(Warn(Code.THUMBNAIL_FAILED, None, describe(e)))
-    parsed.seconds_thumbnail = perf_counter() - start
-    return parsed
+        thumbnail_written = _thumbnail(data, content_hash, settings)
+        read_warnings = parsed.read_warnings
+    except (OSError, ValueError) as e:
+        thumbnail_written = False
+        read_warnings = (*parsed.read_warnings, Warn(Code.THUMBNAIL_FAILED, None, describe(e)))
+    return replace(
+        parsed,
+        thumbnail_written=thumbnail_written,
+        read_warnings=read_warnings,
+        seconds_thumbnail=perf_counter() - start,
+    )
 
 
 def restore_thumbnail(job: ThumbJob, settings: Settings) -> ThumbOutcome:
@@ -137,7 +153,7 @@ def restore_thumbnail(job: ThumbJob, settings: Settings) -> ThumbOutcome:
         if hash_content(data) != job.content_hash:
             return "failed"
         return "written" if _thumbnail(data, job.content_hash, settings) else "exists"
-    except Exception:
+    except OSError, ValueError:
         return "failed"
 
 
@@ -155,16 +171,32 @@ def reextract(file_id: int, prompt_json: str, settings: Settings) -> Reextracted
     except ValueError as e:
         extracted = Extracted("error", describe(e))
     else:
-        extracted = _extracted(extract_outcome(prompt, settings.config))
+        extracted = (
+            _extracted_or_error(prompt, settings.config)
+            if isinstance(prompt, dict)
+            else Extracted("error", "ExtractionError: prompt is not a JSON object")
+        )
     return Reextracted(file_id, extracted, perf_counter() - start)
 
 
-def _extracted(out: Outcome) -> Extracted:
-    nodes = []
-    if out.graph is not None:
-        reachable = out.reach.reachable if out.reach else set()
-        nodes = [(n.id, n.class_type, n.id in reachable) for n in out.graph.nodes.values()]
-    return Extracted(out.status, out.error, out.extraction, nodes, out.warnings)
+def _extracted_or_error(prompt: Mapping[str, Any], config: Config) -> Extracted:
+    try:
+        return _extracted(extract_prompt(prompt, config))
+    except GraphCycle as e:
+        return Extracted(
+            "error",
+            describe(e),
+            warnings=(Warn(Code.GRAPH_CYCLE, None, str(e)),),
+        )
+    except ExtractionError as e:
+        return Extracted("error", describe(e))
+
+
+def _extracted(out: ExtractionResult) -> Extracted:
+    nodes = tuple(
+        (n.id, n.class_type, n.id in out.reach.reachable) for n in out.graph.nodes.values()
+    )
+    return Extracted("ok", None, out.extraction, nodes, out.warnings)
 
 
 # Pool plumbing: settings arrive once per worker process via the initializer.

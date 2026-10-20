@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from comfylens.warn import Warn
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class LoraUse:
     position: int | None  # in its stage's chain, 0 = nearest the base model; None if off
     stage_index: int | None  # the stage whose chain this is; None if on no chain
@@ -22,7 +22,7 @@ class LoraUse:
     reachable: bool  # on some sampler's model chain
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class SamplerStage:
     index: int  # topological order among samplers; 0 = primary
     node_id: str
@@ -48,53 +48,55 @@ class SamplerStage:
     latent_source: str | None = None
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class InputImage:
     node_id: str
     filename: str | None
     sha256: str | None
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class Extraction:
     """Image-level fields are the primary stage's, except `model_family`, which names every
     stage's family in order: "krea-2 + qwen-image-2.1" for a pass through two models."""
 
-    stages: list[SamplerStage]
+    stages: tuple[SamplerStage, ...]
     model_family: str
     base_model: str | None
-    text_encoders: list[str]
+    text_encoders: tuple[str, ...]
     clip_type: str | None
     vae: str | None
-    loras: list[LoraUse]  # each stage's chain in order, then unreachable
+    loras: tuple[LoraUse, ...]  # each stage's chain in order, then unreachable
     positive_prompt: str | None
     negative_prompt: str | None
     guidance: float | None
     shift: float | None
     latent_source: str | None
     batch_size: int | None
-    input_images: list[InputImage]
+    input_images: tuple[InputImage, ...]
     lora_stack_key: str
     config_key: str
     generation_key: str
-    warnings: list[Warn]
+    warnings: tuple[Warn, ...]
 
-    @property
-    def text_encoder(self) -> str | None:
-        return " + ".join(self.text_encoders) or None
 
-    @property
-    def primary(self) -> SamplerStage | None:
-        return self.stages[0] if self.stages else None
+def text_encoder(extraction: Extraction) -> str | None:
+    """The primary stage's text encoder files, joined for display."""
+    return " + ".join(extraction.text_encoders) or None
 
-    @property
-    def stage_prompts(self) -> str | None:
-        """Later stages' prompts that differ from the primary's, joined for prompt search."""
-        seen = {self.positive_prompt, self.negative_prompt}
-        found: list[str] = []
-        for stage in self.stages[1:]:
-            for text in (stage.positive_prompt, stage.negative_prompt):
-                if text and text.strip() and text not in seen:
-                    seen.add(text)
-                    found.append(text)
-        return "\n\n".join(found) or None
+
+def primary(extraction: Extraction) -> SamplerStage | None:
+    """The first stage in topological order, or None when no sampler was found."""
+    return extraction.stages[0] if extraction.stages else None
+
+
+def stage_prompts(extraction: Extraction) -> str | None:
+    """Later stages' prompts that differ from the primary's, joined for prompt search."""
+    seen = {extraction.positive_prompt, extraction.negative_prompt}
+    found: list[str] = []
+    for stage in extraction.stages[1:]:
+        for text in (stage.positive_prompt, stage.negative_prompt):
+            if text and text.strip() and text not in seen:
+                seen.add(text)
+                found.append(text)
+    return "\n\n".join(found) or None

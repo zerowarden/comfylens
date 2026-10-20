@@ -12,9 +12,9 @@ class FileStat:
     mtime_ns: int
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class ScanResult:
-    files: list[FileStat]
+    files: tuple[FileStat, ...]
     skipped_names: int  # names that are not valid UTF-8 and cannot be stored
 
 
@@ -55,7 +55,7 @@ def scan(
     if follow_symlinks:  # a symlink to the root itself must not walk the library again
         walker.first_visit(root.stat())
     files = list(walker.walk(root, ""))
-    return ScanResult(files, walker.skipped_names)
+    return ScanResult(tuple(files), walker.skipped_names)
 
 
 @dataclass(slots=True)

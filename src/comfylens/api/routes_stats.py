@@ -11,6 +11,8 @@ from comfylens.api.schemas import (
     StatsResponse,
     TimelineRequest,
     TimelineResponse,
+    filters_record,
+    scope_record,
 )
 from comfylens.api.server import server_of
 
@@ -22,7 +24,7 @@ def stats(body: StatsRequest, request: Request) -> dict[str, Any]:
     server = server_of(request)
     snap = server.store.current
     analysis = server.config.analysis
-    resolved = resolve(snap, body, analysis, server)
+    resolved = resolve(snap, scope_record(body), analysis, server)
     groups = compute_stats(snap, resolved, list(body.sections), body.lora_key, analysis)
     return {"scope": resolved.info, "groups": groups}
 
@@ -31,6 +33,6 @@ def stats(body: StatsRequest, request: Request) -> dict[str, Any]:
 def get_timeline(body: TimelineRequest, request: Request) -> dict[str, Any]:
     server = server_of(request)
     snap = server.store.current
-    base = filter_files(snap, body.filters, server, ignore_dates=True)
+    base = filter_files(snap, filters_record(body.filters), server, ignore_dates=True)
     selected = snap.images.filter(pl.col("id").is_in(body.selection)) if body.selection else None
     return timeline(base, selected, body.bucket)

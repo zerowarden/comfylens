@@ -2,7 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from comfylens.config import ConfigError, build_config, load_config
+from comfylens.config import ConfigError
+from comfylens.shell.settings import build_config, load_config
 
 
 def test_defaults_load(config):

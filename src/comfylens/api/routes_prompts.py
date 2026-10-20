@@ -6,14 +6,16 @@ import polars as pl
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from comfylens.analytics import analyze_prompts, distinctive_terms, resolve
+from comfylens.analytics import Scope, analyze_prompts, distinctive_terms, resolve
+from comfylens.analytics.scope import groups as resolved_groups
 from comfylens.api.errors import ApiError, error_response
 from comfylens.api.schemas import (
     DistinctiveRequest,
     DistinctiveResponse,
     PromptsRequest,
     PromptsResponse,
-    Scope,
+    filters_record,
+    scope_record,
 )
 from comfylens.api.server import server_of
 
@@ -31,7 +33,7 @@ def prompts(body: PromptsRequest, request: Request) -> dict[str, Any] | JSONResp
     frames = snap.prompts
     if frames is None:
         return _warming()
-    resolved = resolve(snap, body, server.config.analysis, server)
+    resolved = resolve(snap, scope_record(body), server.config.analysis, server)
     groups = analyze_prompts(
         frames,
         resolved.rows.select("id", "content_hash", "group", "generated_at"),
@@ -54,8 +56,8 @@ def distinctive(body: DistinctiveRequest, request: Request) -> dict[str, Any] | 
     if frames is None:
         return _warming()
     analysis = server.config.analysis
-    chosen = resolve(snap, body, analysis, server)
-    filtered = resolve(snap, Scope(filters=body.filters), analysis, server)
+    chosen = resolve(snap, scope_record(body), analysis, server)
+    filtered = resolve(snap, Scope(filters=filters_record(body.filters)), analysis, server)
     library = resolve(snap, Scope(), analysis, server)
     # Copies of selected images belong to neither side.
     picked = chosen.files.select("id", "content_hash")
@@ -72,5 +74,5 @@ def distinctive(body: DistinctiveRequest, request: Request) -> dict[str, Any] | 
         body.by,
         server.config.prompts.distinctive_alpha0,
     )
-    groups = [{"family": group, **terms[group]} for group, _rows in chosen.groups()]
+    groups = [{"family": group, **terms[group]} for group, _rows in resolved_groups(chosen)]
     return {"scope": chosen.info, "side": body.side, "groups": groups}

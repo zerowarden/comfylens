@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 from comfylens.extract.model_chain import ModelChain
@@ -15,7 +16,7 @@ from comfylens.warn import Code, Warn
 
 def collect_loras(
     graph: Graph, chains: Sequence[ModelChain], step_suffix: re.Pattern[str]
-) -> tuple[list[LoraUse], list[Warn]]:
+) -> tuple[tuple[LoraUse, ...], tuple[Warn, ...]]:
     """Each stage's LoRAs in chain order, then every LoRA node on no stage's chain.
 
     `chains[i]` is stage i's. A LoRA on several stages' chains (a hires fix sharing one
@@ -28,7 +29,7 @@ def collect_loras(
         for node_id in chain.lora_nodes:
             for use in _uses(graph, graph.nodes[node_id], step_suffix, stage_index):
                 if use.enabled:
-                    use.position = position
+                    use = replace(use, position=position)
                     position += 1
                 uses.append(use)
 
@@ -40,7 +41,7 @@ def collect_loras(
             warnings.append(
                 Warn(Code.UNUSED_LORA, node.id, "LoRA loaded but not connected to any sampler")
             )
-    return uses, warnings
+    return tuple(uses), tuple(warnings)
 
 
 # (entry, name_raw, strength_model, strength_clip, enabled)

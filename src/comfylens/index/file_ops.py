@@ -7,9 +7,10 @@ row together, so the next index run finds nothing to do for it.
 
 import os
 import sqlite3
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 
 from send2trash import send2trash
 
@@ -51,16 +52,16 @@ class Renamed:
     replaced: int | None  # id of a stale row that held the new path, now deleted
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class Tagged:
-    tags: dict[int, list[str]] = field(default_factory=dict)  # id -> its tags after the edit
-    failed: list[tuple[int, str]] = field(default_factory=list)  # (id, reason)
+    tags: Mapping[int, tuple[str, ...]]  # id -> its tags after the edit
+    failed: tuple[tuple[int, str], ...]  # (id, reason)
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class Trashed:
-    removed: list[int] = field(default_factory=list)  # gone from disk and catalog
-    failed: list[tuple[int, str]] = field(default_factory=list)  # (id, reason)
+    removed: tuple[int, ...]  # gone from disk and catalog
+    failed: tuple[tuple[int, str], ...]  # (id, reason)
 
 
 def new_rel_path(rel_path: str, name: str, config: Config) -> str:
@@ -155,7 +156,8 @@ def tag_files(
     other files are still tagged. Raises sqlite3.OperationalError, before any file is written,
     when the catalog is busy.
     """
-    result = Tagged()
+    tags_after: dict[int, tuple[str, ...]] = {}
+    failed: list[tuple[int, str]] = []
     with transaction(conn):  # held while files are written, so each row follows its file
         rows: dict[int, tuple[str, int, int]] = {}
         current: dict[int, set[str]] = {}
@@ -171,7 +173,7 @@ def tag_files(
                 current.setdefault(file_id, set()).add(tag)
         for file_id in dict.fromkeys(ids):
             if file_id not in rows:
-                result.failed.append((file_id, "no image with this id"))
+                failed.append((file_id, "no image with this id"))
                 continue
             before = current.get(file_id, set())
             tags = sorted(before.difference(remove).union(add))
@@ -179,10 +181,10 @@ def tag_files(
                 if tags != sorted(before):
                     _retag(root, conn, file_id, *rows[file_id], tags)
             except (CannotTag, Unrewritable, OSError) as e:
-                result.failed.append((file_id, failure(rows[file_id][0], e)))
+                failed.append((file_id, failure(rows[file_id][0], e)))
                 continue
-            result.tags[file_id] = tags
-    return result
+            tags_after[file_id] = tuple(tags)
+    return Tagged(MappingProxyType(tags_after), tuple(failed))
 
 
 def _retag(
@@ -237,7 +239,8 @@ def trash_files(root: Path, conn: sqlite3.Connection, ids: list[int]) -> Trashed
     A file already gone from disk only loses its row. Failures are reported per file; the
     other files are still trashed.
     """
-    result = Trashed()
+    removed: list[int] = []
+    failed: list[tuple[int, str]] = []
     rows: dict[int, str] = {}
     for chunk in chunks(ids):
         rows.update(
@@ -249,22 +252,22 @@ def trash_files(root: Path, conn: sqlite3.Connection, ids: list[int]) -> Trashed
     for file_id in dict.fromkeys(ids):
         rel_path = rows.get(file_id)
         if rel_path is None:
-            result.failed.append((file_id, "no image with this id"))
+            failed.append((file_id, "no image with this id"))
             continue
         try:
             path = library_path(root, rel_path)
             if os.path.lexists(path):
                 send2trash(path)
         except FileMissing:
-            result.failed.append((file_id, f"{rel_path}: the path leaves the library"))
+            failed.append((file_id, f"{rel_path}: the path leaves the library"))
             continue
         except OSError as e:
-            result.failed.append((file_id, failure(rel_path, e)))
+            failed.append((file_id, failure(rel_path, e)))
             continue
-        result.removed.append(file_id)
-    if result.removed:
+        removed.append(file_id)
+    if removed:
         # The prompt search index keeps the rows until the next index run rebuilds it; search
         # results are intersected with the snapshot, so they never show.
         with transaction(conn):
-            delete_files(conn, result.removed)
-    return result
+            delete_files(conn, removed)
+    return Trashed(tuple(removed), tuple(failed))

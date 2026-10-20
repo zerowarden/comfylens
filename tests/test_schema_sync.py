@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import fields as dataclass_fields
+from dataclasses import fields as record_fields
 from pathlib import Path
 from typing import get_args
 
@@ -9,6 +10,7 @@ from pydantic import BaseModel
 
 from comfylens.analytics import scope, timeline
 from comfylens.api import routes_images, schemas
+from comfylens.collection.models import PromptSettings, SavedLora
 from comfylens.db import read as db_read
 from comfylens.extract.types import LoraUse, SamplerStage
 from comfylens.index import write as index_write
@@ -39,13 +41,15 @@ def _ts_literals(text: str) -> dict[str, set[str]]:
     return {name: set(re.findall(r'"([^"]+)"', body)) for name, body in _ALIAS.findall(text)}
 
 
-def _backend_models() -> dict[str, type[BaseModel]]:
-    found: dict[str, type[BaseModel]] = {}
+def _backend_models() -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {}
     for module in (schemas, scope):
         for name in dir(module):
             value = getattr(module, name)
             if isinstance(value, type) and issubclass(value, BaseModel) and value is not BaseModel:
-                found[name] = value
+                found[name] = set(value.model_fields)
+    for record in (PromptSettings, SavedLora):
+        found[record.__name__] = {f.name for f in dataclass_fields(record)}
     return found
 
 
@@ -61,7 +65,7 @@ def _backend_literals() -> dict[str, set[str]]:
 
 def test_every_interface_matches_a_model_field_for_field():
     ts = _ts_interfaces(TYPES_TS.read_text("utf-8"))
-    backend = {name: set(model.model_fields) for name, model in _backend_models().items()}
+    backend = _backend_models()
     assert set(ts) == set(backend)
     assert {name: fields for name, fields in ts.items() if fields != backend[name]} == {}
 
@@ -132,32 +136,32 @@ def test_prompt_settings_shapes_match_the_shared_model():
     )
     from comfylens.extract.types import Extraction
 
-    assert set(PROMPT_SETTING_KEYS) == set(PromptSettings.model_fields)
-    assert set(SAVED_LORA_KEYS) == set(SavedLora.model_fields)
+    assert set(PROMPT_SETTING_KEYS) == set(f.name for f in record_fields(PromptSettings))
+    assert set(SAVED_LORA_KEYS) == set(f.name for f in record_fields(SavedLora))
     assert set(drafts.empty_settings()) == set(PROMPT_SETTING_KEYS)
     parsed = a1111.parse_parameters("a fox\nSteps: 20, Seed: 1")
     assert parsed is not None
     assert set(parsed["settings"]) == set(PROMPT_SETTING_KEYS)
     assert set(a1111.loras("x <lora:fox:0.8>")[0]) == set(SAVED_LORA_KEYS)
     empty = Extraction(
-        stages=[],
+        stages=(),
         model_family="unknown",
         base_model=None,
-        text_encoders=[],
+        text_encoders=(),
         clip_type=None,
         vae=None,
-        loras=[],
+        loras=(),
         positive_prompt=None,
         negative_prompt=None,
         guidance=None,
         shift=None,
         latent_source=None,
         batch_size=None,
-        input_images=[],
+        input_images=(),
         lora_stack_key="(none)",
         config_key="",
         generation_key="",
-        warnings=[],
+        warnings=(),
     )
     assert set(drafts.settings_of(empty)) == set(PROMPT_SETTING_KEYS)
 

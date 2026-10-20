@@ -12,11 +12,11 @@ from comfylens.analytics import (
     Snapshot,
     compute_stats,
     resolve,
-    snapshot_from_conn,
 )
 from comfylens.config import Config
 from comfylens.db import is_stale
 from comfylens.extract import UNKNOWN, unregistered
+from comfylens.shell.snapshot import snapshot_from_conn
 from comfylens.warn import INFORMATIONAL_CODES
 
 TOP_LORAS = 10

@@ -1,6 +1,7 @@
 import io
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import golden_png, ids_by_path, server_of, txt2img_png, wait_for, write_file
@@ -48,7 +49,7 @@ def pixels(data: bytes) -> bytes:
         return img.tobytes()
 
 
-def documents(data: bytes) -> tuple[dict, dict]:
+def documents(data: bytes) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
     """The API prompt and the workflow a file holds."""
     raw = read_metadata(data)
     assert raw.api_prompt is not None and raw.workflow is not None
@@ -84,7 +85,7 @@ def test_fix_rewrites_unused_loras_in_place(client: TestClient, library: Path):
     prompt, workflow = documents(after)
     assert set(prompt) == set(documents(before)[0]) - {"25"}
     assert 25 not in {n["id"] for n in workflow["nodes"]}
-    assert read_metadata(after).tags == ["fox"]
+    assert read_metadata(after).tags == ("fox",)
     assert pixels(after) == pixels(before)
     assert (path.stat().st_mtime_ns, path.stat().st_mode) == (stat.st_mtime_ns, stat.st_mode)
     assert (library / "clean.png").read_bytes() == clean  # nothing to fix there

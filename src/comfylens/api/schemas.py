@@ -1,644 +1,281 @@
-"""Request and response models for every endpoint. The frontend mirrors these types."""
-
-from datetime import date
-from typing import Annotated, Any, Literal, get_args
-
-from pydantic import BaseModel, Field, StringConstraints
-
-from comfylens.analytics import Bucket, By, Filters, LoraKey, Scope, Side
-from comfylens.collection import MAX_TITLE, Hash, Role
-from comfylens.collection import PromptSettings as PromptSettings  # mirrored too
-from comfylens.collection import SavedLora as SavedLora
-from comfylens.metadata import MAX_TAG_LENGTH, MAX_TAGS, Status
-
-SortKey = Literal["generated_at", "rel_path", "family", "steps", "cfg"]
-Section = Literal["numeric", "categorical", "seeds", "loras", "configs"]
-ALL_SECTIONS: list[Section] = list(get_args(Section))
-
-
-# Filters, LoraFilter and Scope live in analytics.scope, where they are read.
-
-
-class ScopeInfo(BaseModel):
-    scope_kind: Literal["selection", "filtered", "all"]
-    scope_size: int  # files in scope
-    excluded_no_metadata: int  # files in scope without a generations row
-    duplicates_removed: int  # identical files counted once (dedupe_identical_files)
-    analyzed: int  # files the statistics cover
-
-
-class FixSummary(BaseModel):
-    fixed: int  # files rewritten
-    first_failure: str | None  # "path: reason"
-    failed: int
-    error: str | None  # the run itself failed: nothing more was fixed
-    finished_at: float
-
-
-class IndexStatusModel(BaseModel):
-    state: Literal["idle", "fixing", "scanning", "processing", "finalizing"]
-    total: int
-    done: int
-    errors: int
-    started_at: float | None
-    last_error: str | None = None  # message of the last failed run, e.g. another indexer
-    last_finished_at: float | None = None
-    last_fix: FixSummary | None = None  # the last Fix run since the server started
-
-
-class Versions(BaseModel):
-    app: str
-    schema_version: int
-    extractor_version: int
-
-
-class LibraryInfo(BaseModel):
-    root: str
-    total: int
-    counts_by_status: dict[str, int]
-    counts_by_family: dict[str, int]
-    timestamp_suspect: int
-    fts_available: bool
-    last_index_at: int | None
-    index: IndexStatusModel
-    versions: Versions
-    snapshot_built_at: float | None
-    prompts_ready: bool
-    watching: bool  # serve --watch: new and changed files are indexed automatically
-
-
-class FacetValue(BaseModel):
-    value: str
-    count: int
-
-
-class Range(BaseModel):
-    min: float | None
-    max: float | None
-
-
-class DateRange(BaseModel):
-    min: date | None
-    max: date | None
-
-
-class Facets(BaseModel):
-    tags: list[FacetValue]
-    families: list[FacetValue]
-    base_models: list[FacetValue]
-    samplers: list[FacetValue]
-    schedulers: list[FacetValue]
-    loras: list[FacetValue]
-    statuses: list[FacetValue]
-    date_range: DateRange
-    numeric_ranges: dict[str, Range]  # steps, cfg, denoise, guidance, shift
-
-
-class Sort(BaseModel):
-    key: SortKey = "generated_at"
-    descending: bool = True
-
-
-class ImagesQuery(BaseModel):
-    filters: Filters = Filters()
-    sort: Sort = Sort()
-    offset: int = Field(0, ge=0)
-    limit: int = Field(500, ge=1, le=2000)
-
-
-class ImageItem(BaseModel):
-    id: int
-    content_hash: str
-    rel_path: str
-    width: int | None
-    height: int | None
-    generated_at: int | None
-    status: Status
-    timestamp_suspect: bool
-    saved: bool  # linked to a saved prompt in the collection
-    tags: list[str]
-
-
-class ImagesPage(BaseModel):
-    total: int
-    offset: int
-    items: list[ImageItem]
-
-
-class IdsQuery(BaseModel):
-    filters: Filters = Filters()
-    sort: Sort = Sort()
-
-
-class IdsResponse(BaseModel):
-    ids: list[int]
-
-
-TRASH_BATCH = 500  # ids per trash or tag request; the frontend splits larger selections
-
-
-class RenameRequest(BaseModel):
-    name: str  # the new base name, extension included; the directory stays
-
-
-class RenameResponse(BaseModel):
-    id: int
-    rel_path: str
-    generated_at: int
-
-
-class TrashRequest(BaseModel):
-    ids: list[int] = Field(min_length=1, max_length=TRASH_BATCH)
-
-
-class FileFailure(BaseModel):
-    id: int
-    message: str
-
-
-class TrashResponse(BaseModel):
-    trashed: list[int]  # moved to the system trash, or already gone; no longer in the catalog
-    failed: list[FileFailure]
-
-
-Tag = Annotated[
-    str,
-    StringConstraints(
-        strip_whitespace=True,
-        min_length=1,
-        max_length=MAX_TAG_LENGTH,
-        pattern=r"^[^\x00-\x1f\x7f]+$",
-    ),
-]
-
-
-class TagRequest(BaseModel):
-    ids: list[int] = Field(min_length=1, max_length=TRASH_BATCH)
-    add: list[Tag] = Field([], max_length=MAX_TAGS)
-    remove: list[str] = Field([], max_length=MAX_TAGS)  # any tag a file holds, even a long one
-
-
-class TaggedImage(BaseModel):
-    id: int
-    tags: list[str]  # after the edit, sorted
-
-
-class TagResponse(BaseModel):
-    tagged: list[TaggedImage]  # every file that did not fail, changed or not
-    failed: list[FileFailure]
-
-
-class DetailFile(BaseModel):
-    id: int
-    rel_path: str
-    format: str
-    size: int
-    width: int | None
-    height: int | None
-    megapixels: float | None
-    aspect: float | None
-    aspect_label: str | None
-    content_hash: str
-    generated_at: int | None
-    timestamp_suspect: bool
-    status: Status
-    error: str | None
-    tags: list[str]
-
-
-class DetailGeneration(BaseModel):
-    model_family: str
-    base_model: str | None
-    text_encoder: str | None
-    clip_type: str | None
-    vae: str | None
-    seed: str | None
-    steps: int | None
-    cfg: float | None
-    sampler_name: str | None
-    scheduler: str | None
-    denoise: float | None
-    guidance: float | None
-    shift: float | None
-    stage_count: int
-    latent_source: str | None
-    batch_size: int | None
-    positive_prompt: str | None
-    negative_prompt: str | None
-    lora_stack_key: str
-    config_key: str | None
-    generation_key: str | None
-
-
-class DetailStage(BaseModel):
-    index: int
-    node_id: str
-    class_type: str
-    seed: str | None
-    steps: int | None
-    cfg: float | None
-    sampler_name: str | None
-    scheduler: str | None
-    denoise: float | None
-    start_step: int | None
-    end_step: int | None
-    model_family: str
-    base_model: str | None
-    text_encoder: str | None
-    clip_type: str | None
-    lora_stack_key: str
-    positive_prompt: str | None
-    negative_prompt: str | None
-    guidance: float | None
-    shift: float | None
-    latent_source: str | None
-
-
-class DetailLora(BaseModel):
-    position: int | None  # in its stage's chain
-    stage_index: int | None  # None when on no stage's chain
-    node_id: str
-    entry: str
-    class_type: str
-    name_raw: str
-    name: str
-    base_name: str
-    step: int | None
-    strength_model: float | None
-    strength_clip: float | None
-    enabled: bool
-    reachable: bool
-
-
-class DetailInputImage(BaseModel):
-    node_id: str
-    filename: str | None
-    sha256: str | None
-
-
-class DetailNode(BaseModel):
-    id: str
-    class_type: str
-    title: str | None
-    reachable: bool
-    inputs: dict[str, Any]  # literals as-is; links as [source id, slot]
-
-
-class DetailWarning(BaseModel):
-    code: str
-    node_id: str | None
-    message: str | None
-
-
-class ImageDetail(BaseModel):
-    file: DetailFile
-    generation: DetailGeneration | None
-    stages: list[DetailStage]
-    loras: list[DetailLora]
-    input_images: list[DetailInputImage]
-    nodes: list[DetailNode]
-    warnings: list[DetailWarning]
-
-
-class RawResponse(BaseModel):
-    sources: dict[str, str]
-    prompt: Any | None  # parsed API prompt
-    workflow: Any | None  # parsed UI workflow
-    other: dict[str, Any]  # other text keys: parsed JSON where possible, else text
-
-
-class HistogramBar(BaseModel):
-    x0: float  # discrete histograms: x0 == x1 == the value
-    x1: float
-    count: int
-
-
-class Histogram(BaseModel):
-    kind: Literal["discrete", "bins"]
-    bars: list[HistogramBar]
-
-
-class NumericStats(BaseModel):
-    n: int
-    n_missing: int
-    mode: list[float]  # up to 3 ascending when tied; [] when no value repeats
-    mode_tied: bool
-    mode_note: str | None
-    mode_share: float | None
-    median: float | None
-    mean: float | None
-    std: float | None
-    min: float | None
-    p25: float | None
-    p75: float | None
-    max: float | None
-    histogram: Histogram | None
-
-
-class CategoryValue(BaseModel):
-    value: str
-    count: int
-    share: float
-
-
-class Categorical(BaseModel):
-    n: int  # files with a value
-    values: list[CategoryValue]  # top_n by count
-    other: int  # files with a value outside the top_n
-    missing: int  # files without a value
-
-
-class RepeatedSeed(BaseModel):
-    seed: str
-    count: int
-
-
-class SeedStats(BaseModel):
-    n: int
-    n_unique: int
-    repeated: list[RepeatedSeed]  # up to 10 seeds used two or more times
-
-
-class IntCount(BaseModel):
-    value: int | None
-    count: int
-
-
-class LoraRow(BaseModel):
-    name: str  # LoRA name or base name, by lora_key
-    images: int
-    share: float
-    strength_model: NumericStats  # over files that use the LoRA only
-    strength_clip: NumericStats | None
-    positions: list[IntCount]
-    steps: list[IntCount] | None  # base_name grouping only
-
-
-class ConfigRow(BaseModel):
-    key: str
-    count: int
-    share: float
-    fields: dict[str, Any]  # model_family, base_model, lora_stack_key, sampler_name, ...
-    examples: list[int]
-    example_hashes: list[str]
-
-
-class FamilyStats(BaseModel):
-    family: str
-    images: int
-    numeric: dict[str, NumericStats] | None = None
-    categorical: dict[str, Categorical] | None = None
-    seeds: SeedStats | None = None
-    loras: list[LoraRow] | None = None
-    configs: list[ConfigRow] | None = None
-
-
-class StatsRequest(Scope):
-    sections: list[Section] = ALL_SECTIONS
-    lora_key: LoraKey = "name"
-
-
-class StatsResponse(BaseModel):
-    scope: ScopeInfo
-    groups: list[FamilyStats]  # largest first
-
-
-class TimelineRequest(Scope):
-    bucket: Bucket = "day"
-
-
-class TimelineResponse(BaseModel):
-    bucket: Bucket
-    buckets: list[date]  # first day of each bucket, ascending, contiguous
-    series: dict[str, list[int]]  # family -> counts aligned with buckets
-    suspect: list[int]
-    selected: list[int] | None  # when the scope has a selection
-    date_min: date | None  # of the filtered set without its date filter
-    date_max: date | None
-
-
-class PromptsRequest(Scope):
-    side: Side = "positive"
-    include_template: bool = False
-    by: By = "image"
-
-
-class TermRow(BaseModel):
-    term: str
-    df: int
-    share: float
-
-
-class TemplateSentence(BaseModel):
-    text: str
-    df: int
-    share: float
-
-
-class DistinctPrompt(BaseModel):
-    key: str
-    text: str
-    count: int
-    share: float
-    first: int | None  # generated_at
-    last: int | None
-    examples: list[int]
-    example_hashes: list[str]
-
-
-class ClusterSentence(BaseModel):
-    key: str  # sentence hash (16 hex digits), for the similar-sentence filter
-    text: str
-    df: int
-    share: float
-
-
-class PromptCluster(BaseModel):
-    key: str  # representative sentence hash (16 hex digits)
-    text: str  # representative sentence
-    images: int
-    prompts: int  # distinct prompts whose text holds a member sentence
-    members: list[ClusterSentence]  # every member, most frequent first
-    examples: list[int]  # up to 6 file ids, most recent first
-    example_hashes: list[str]  # their content hashes, for /thumbs
-
-
-class PromptGroup(BaseModel):
-    family: str
-    images: int  # in scope, with a non-empty prompt on this side
-    distinct_total: int
-    all_template: bool  # every sentence in scope is template text
-    templates: list[TemplateSentence]
-    phrases: list[TermRow]
-    unigrams: list[TermRow]
-    bigrams: list[TermRow]
-    trigrams: list[TermRow]
-    distinct: list[DistinctPrompt]  # top 50 by count
-    clusters: list[PromptCluster]  # near-duplicate sentences, most images first
-
-
-class PromptsResponse(BaseModel):
-    scope: ScopeInfo
-    side: Side
-    groups: list[PromptGroup]
-
-
-class DistinctiveRequest(Scope):
-    """The selection is compared with the rest of the filtered set (filters without dates are
-    applied as usual). A non-empty selection is required."""
-
-    side: Side = "positive"
-    by: By = "image"
-
-
-class DistinctiveTerm(BaseModel):
-    term: str
-    z: float  # z-scored log-odds ratio, informative Dirichlet prior; |z| >= 1.96 is notable
-    selection_df: int
-    selection_share: float
-    rest_df: int
-    rest_share: float
-
-
-class DistinctiveList(BaseModel):
-    selection: list[DistinctiveTerm]  # characteristic of the selection: highest z first
-    rest: list[DistinctiveTerm]  # characteristic of the rest: lowest z first
-
-
-class DistinctiveGroup(BaseModel):
-    family: str
-    selection_images: int  # with a non-empty prompt on this side
-    rest_images: int
-    phrases: DistinctiveList
-    unigrams: DistinctiveList
-    bigrams: DistinctiveList
-    trigrams: DistinctiveList
-
-
-class DistinctiveResponse(BaseModel):
-    scope: ScopeInfo  # of the selection
-    side: Side
-    groups: list[DistinctiveGroup]  # families present in the selection, largest first
-
-
-ImageRole = Role
-DraftMetadata = Literal["comfyui", "a1111", "none"]
-
-
-# PromptSettings and SavedLora live in collection.models: the archive reads them too.
-
-
-class PromptInput(BaseModel):
-    title: str = Field(min_length=1, max_length=MAX_TITLE)
-    positive: str = Field(max_length=100_000)
-    negative: str = Field("", max_length=100_000)
-    notes: str = Field("", max_length=100_000)
-    source_url: str | None = Field(None, max_length=2000)
-    model_family: str | None = Field(None, max_length=200)
-    tags: list[str] = Field([], max_length=50)
-    settings: PromptSettings = PromptSettings()
-    references: list[Hash] = Field([], max_length=100)
-    attempts: list[Hash] = Field([], max_length=TRASH_BATCH)
-
-
-class CollectionImage(BaseModel):
-    content_hash: str
-    role: ImageRole
-    format: str | None  # png, jpeg or webp; None when the collection holds no copy
-    width: int | None
-    height: int | None
-    has_workflow: bool  # the original holds a ComfyUI prompt or workflow
-    library_ids: list[int]  # files with this content hash in the served library
-
-
-class PromptSummary(BaseModel):
-    id: int
-    title: str
-    positive: str
-    model_family: str | None
-    tags: list[str]
-    cover_hash: str | None  # the first reference, else the first attempt
-    reference_count: int
-    attempt_count: int
-    library_count: int | None  # files in the served library; None while prompts warm up
-    updated_at: int
-
-
-class CollectionList(BaseModel):
-    items: list[PromptSummary]  # most recently changed first
-    tags: list[FacetValue]
-    families: list[FacetValue]
-
-
-class SavedPrompt(BaseModel):
-    id: int
-    uid: str
-    title: str
-    positive: str
-    negative: str
-    notes: str
-    source_url: str | None
-    model_family: str | None
-    tags: list[str]
-    settings: PromptSettings
-    references: list[CollectionImage]
-    attempts: list[CollectionImage]
-    library_count: int | None
-    created_at: int
-    updated_at: int
-
-
-class Draft(BaseModel):
-    """A prompt read from an image (or typed in), not saved until the user confirms it."""
-
-    original: CollectionImage | None
-    title: str
-    positive: str
-    negative: str
-    model_family: str | None
-    settings: PromptSettings
-    metadata: DraftMetadata
-
-
-class TextDraftRequest(BaseModel):
-    positive: str = Field(max_length=100_000)
-    negative: str = Field("", max_length=100_000)
-
-
-class LinkRequest(BaseModel):
-    file_ids: list[int] = Field(min_length=1, max_length=TRASH_BATCH)
-
-
-class LinkResponse(BaseModel):
-    added: int
-    skipped: list[int]  # no such file, or a file without a content hash
-
-
-class UnlinkRequest(BaseModel):
-    hashes: list[Hash] = Field(min_length=1, max_length=TRASH_BATCH)
-
-
-class DeleteResponse(BaseModel):
-    deleted: bool
-
-
-class PromptRef(BaseModel):
-    id: int
-    title: str
-    role: ImageRole | None  # None for a prompt that only shares the text
-
-
-class ImageCollection(BaseModel):
-    linked: list[PromptRef]  # saved prompts this image is linked to
-    matching: list[PromptRef]  # other saved prompts with the same positive prompt
-
-
-class ImportResponse(BaseModel):
-    added: int  # prompts new to this collection
-    skipped: int  # prompts it already had
-    images: int  # reference images in the archive
-
-
-class RawOriginal(BaseModel):
-    prompt: Any | None
-    workflow: Any | None
+"""Re-export the Pydantic request/response codecs; they live in the shell boundary."""
+
+from comfylens.shell.codecs import (
+    ALL_SECTIONS as ALL_SECTIONS,
+)
+from comfylens.shell.codecs import (
+    TRASH_BATCH as TRASH_BATCH,
+)
+from comfylens.shell.codecs import (
+    Bucket as Bucket,
+)
+from comfylens.shell.codecs import (
+    By as By,
+)
+from comfylens.shell.codecs import (
+    Categorical as Categorical,
+)
+from comfylens.shell.codecs import (
+    CategoryValue as CategoryValue,
+)
+from comfylens.shell.codecs import (
+    ClusterSentence as ClusterSentence,
+)
+from comfylens.shell.codecs import (
+    CollectionImage as CollectionImage,
+)
+from comfylens.shell.codecs import (
+    CollectionList as CollectionList,
+)
+from comfylens.shell.codecs import (
+    ConfigRow as ConfigRow,
+)
+from comfylens.shell.codecs import (
+    DateRange as DateRange,
+)
+from comfylens.shell.codecs import (
+    DeleteResponse as DeleteResponse,
+)
+from comfylens.shell.codecs import (
+    DetailFile as DetailFile,
+)
+from comfylens.shell.codecs import (
+    DetailGeneration as DetailGeneration,
+)
+from comfylens.shell.codecs import (
+    DetailInputImage as DetailInputImage,
+)
+from comfylens.shell.codecs import (
+    DetailLora as DetailLora,
+)
+from comfylens.shell.codecs import (
+    DetailNode as DetailNode,
+)
+from comfylens.shell.codecs import (
+    DetailStage as DetailStage,
+)
+from comfylens.shell.codecs import (
+    DetailWarning as DetailWarning,
+)
+from comfylens.shell.codecs import (
+    DistinctiveGroup as DistinctiveGroup,
+)
+from comfylens.shell.codecs import (
+    DistinctiveList as DistinctiveList,
+)
+from comfylens.shell.codecs import (
+    DistinctiveRequest as DistinctiveRequest,
+)
+from comfylens.shell.codecs import (
+    DistinctiveResponse as DistinctiveResponse,
+)
+from comfylens.shell.codecs import (
+    DistinctiveTerm as DistinctiveTerm,
+)
+from comfylens.shell.codecs import (
+    DistinctPrompt as DistinctPrompt,
+)
+from comfylens.shell.codecs import (
+    Draft as Draft,
+)
+from comfylens.shell.codecs import (
+    DraftMetadata as DraftMetadata,
+)
+from comfylens.shell.codecs import (
+    Facets as Facets,
+)
+from comfylens.shell.codecs import (
+    FacetValue as FacetValue,
+)
+from comfylens.shell.codecs import (
+    FamilyStats as FamilyStats,
+)
+from comfylens.shell.codecs import (
+    FileFailure as FileFailure,
+)
+from comfylens.shell.codecs import (
+    Filters as Filters,
+)
+from comfylens.shell.codecs import (
+    FixSummary as FixSummary,
+)
+from comfylens.shell.codecs import (
+    Hash as Hash,
+)
+from comfylens.shell.codecs import (
+    Histogram as Histogram,
+)
+from comfylens.shell.codecs import (
+    HistogramBar as HistogramBar,
+)
+from comfylens.shell.codecs import (
+    IdsQuery as IdsQuery,
+)
+from comfylens.shell.codecs import (
+    IdsResponse as IdsResponse,
+)
+from comfylens.shell.codecs import (
+    ImageCollection as ImageCollection,
+)
+from comfylens.shell.codecs import (
+    ImageDetail as ImageDetail,
+)
+from comfylens.shell.codecs import (
+    ImageItem as ImageItem,
+)
+from comfylens.shell.codecs import (
+    ImageRole as ImageRole,
+)
+from comfylens.shell.codecs import (
+    ImagesPage as ImagesPage,
+)
+from comfylens.shell.codecs import (
+    ImagesQuery as ImagesQuery,
+)
+from comfylens.shell.codecs import (
+    ImportResponse as ImportResponse,
+)
+from comfylens.shell.codecs import (
+    IndexStatusModel as IndexStatusModel,
+)
+from comfylens.shell.codecs import (
+    IntCount as IntCount,
+)
+from comfylens.shell.codecs import (
+    LibraryInfo as LibraryInfo,
+)
+from comfylens.shell.codecs import (
+    LinkRequest as LinkRequest,
+)
+from comfylens.shell.codecs import (
+    LinkResponse as LinkResponse,
+)
+from comfylens.shell.codecs import (
+    LoraFilter as LoraFilter,
+)
+from comfylens.shell.codecs import (
+    LoraKey as LoraKey,
+)
+from comfylens.shell.codecs import (
+    LoraRow as LoraRow,
+)
+from comfylens.shell.codecs import (
+    NumericFilterField as NumericFilterField,
+)
+from comfylens.shell.codecs import (
+    NumericStats as NumericStats,
+)
+from comfylens.shell.codecs import (
+    PromptCluster as PromptCluster,
+)
+from comfylens.shell.codecs import (
+    PromptGroup as PromptGroup,
+)
+from comfylens.shell.codecs import (
+    PromptInput as PromptInput,
+)
+from comfylens.shell.codecs import (
+    PromptRef as PromptRef,
+)
+from comfylens.shell.codecs import (
+    PromptsRequest as PromptsRequest,
+)
+from comfylens.shell.codecs import (
+    PromptsResponse as PromptsResponse,
+)
+from comfylens.shell.codecs import (
+    PromptSummary as PromptSummary,
+)
+from comfylens.shell.codecs import (
+    Range as Range,
+)
+from comfylens.shell.codecs import (
+    RawOriginal as RawOriginal,
+)
+from comfylens.shell.codecs import (
+    RawResponse as RawResponse,
+)
+from comfylens.shell.codecs import (
+    RenameRequest as RenameRequest,
+)
+from comfylens.shell.codecs import (
+    RenameResponse as RenameResponse,
+)
+from comfylens.shell.codecs import (
+    RepeatedSeed as RepeatedSeed,
+)
+from comfylens.shell.codecs import (
+    SavedPrompt as SavedPrompt,
+)
+from comfylens.shell.codecs import (
+    Scope as Scope,
+)
+from comfylens.shell.codecs import (
+    ScopeInfo as ScopeInfo,
+)
+from comfylens.shell.codecs import (
+    Section as Section,
+)
+from comfylens.shell.codecs import (
+    SeedStats as SeedStats,
+)
+from comfylens.shell.codecs import (
+    Side as Side,
+)
+from comfylens.shell.codecs import (
+    Sort as Sort,
+)
+from comfylens.shell.codecs import (
+    SortKey as SortKey,
+)
+from comfylens.shell.codecs import (
+    StatsRequest as StatsRequest,
+)
+from comfylens.shell.codecs import (
+    StatsResponse as StatsResponse,
+)
+from comfylens.shell.codecs import (
+    Status as Status,
+)
+from comfylens.shell.codecs import (
+    TaggedImage as TaggedImage,
+)
+from comfylens.shell.codecs import (
+    TagRequest as TagRequest,
+)
+from comfylens.shell.codecs import (
+    TagResponse as TagResponse,
+)
+from comfylens.shell.codecs import (
+    TemplateSentence as TemplateSentence,
+)
+from comfylens.shell.codecs import (
+    TermRow as TermRow,
+)
+from comfylens.shell.codecs import (
+    TextDraftRequest as TextDraftRequest,
+)
+from comfylens.shell.codecs import (
+    TimelineRequest as TimelineRequest,
+)
+from comfylens.shell.codecs import (
+    TimelineResponse as TimelineResponse,
+)
+from comfylens.shell.codecs import (
+    TrashRequest as TrashRequest,
+)
+from comfylens.shell.codecs import (
+    TrashResponse as TrashResponse,
+)
+from comfylens.shell.codecs import (
+    UnlinkRequest as UnlinkRequest,
+)
+from comfylens.shell.codecs import (
+    Versions as Versions,
+)
+from comfylens.shell.codecs import (
+    filters_record as filters_record,
+)
+from comfylens.shell.codecs import (
+    scope_record as scope_record,
+)

@@ -1,4 +1,5 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from typing import Literal
 
 import polars as pl
 
@@ -11,13 +12,26 @@ class HistogramSpec:
     bins: int  # otherwise equal-width bins over [min, max]
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
+class Bar:
+    x0: float
+    x1: float
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class Histogram:
+    kind: Literal["discrete", "bins"]
+    bars: tuple[Bar, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class NumericStats:
     n: int
     n_missing: int
-    # Most frequent value(s) after rounding: up to 3 ascending when tied, [] when no value
+    # Most frequent value(s) after rounding: up to 3 ascending when tied, () when no value
     # repeats (with mode_note) or n == 0.
-    mode: list[float] = field(default_factory=list)
+    mode: tuple[float, ...] = ()
     mode_tied: bool = False
     mode_note: str | None = None
     mode_share: float | None = None
@@ -28,7 +42,7 @@ class NumericStats:
     p25: float | None = None
     p75: float | None = None
     max: float | None = None
-    histogram: dict[str, object] | None = None  # {"kind", "bars": [{x0, x1, count}]}
+    histogram: Histogram | None = None
 
 
 def numeric_stats(
@@ -45,34 +59,47 @@ def numeric_stats(
     rounded = s.round(round_decimals).alias("value")
     counts = rounded.value_counts(sort=True)
     top = int(counts["count"][0])
-    out = NumericStats(n, n_missing)
+    mode: tuple[float, ...] = ()
+    mode_tied = False
+    mode_note: str | None = None
+    mode_share: float | None = None
     if top == 1 and n > 1:
-        out.mode_note = "no repeated value"
+        mode_note = "no repeated value"
     else:
-        tied = sorted(v + 0.0 for v in counts.filter(pl.col("count") == top)["value"])
-        out.mode, out.mode_tied, out.mode_share = tied[:MAX_TIED_MODES], len(tied) > 1, top / n
+        tied = tuple(sorted(v + 0.0 for v in counts.filter(pl.col("count") == top)["value"]))
+        mode, mode_tied, mode_share = tied[:MAX_TIED_MODES], len(tied) > 1, top / n
 
-    out.median = _float(s.median())
-    out.mean = _float(s.mean())
-    out.std = _float(s.std(ddof=1)) if n >= 2 else None
-    out.min, out.max = _float(s.min()), _float(s.max())
-    out.p25 = _float(s.quantile(0.25, interpolation="linear"))
-    out.p75 = _float(s.quantile(0.75, interpolation="linear"))
-    if histogram is not None:
-        out.histogram = _histogram(counts, out.min or 0.0, out.max or 0.0, histogram)
-    return out
+    minimum, maximum = _float(s.min()), _float(s.max())
+    return NumericStats(
+        n=n,
+        n_missing=n_missing,
+        mode=mode,
+        mode_tied=mode_tied,
+        mode_note=mode_note,
+        mode_share=mode_share,
+        median=_float(s.median()),
+        mean=_float(s.mean()),
+        std=_float(s.std(ddof=1)) if n >= 2 else None,
+        min=minimum,
+        p25=_float(s.quantile(0.25, interpolation="linear")),
+        p75=_float(s.quantile(0.75, interpolation="linear")),
+        max=maximum,
+        histogram=(
+            _histogram(counts, minimum or 0.0, maximum or 0.0, histogram)
+            if histogram is not None
+            else None
+        ),
+    )
 
 
-def _histogram(
-    counts: pl.DataFrame, low: float, high: float, spec: HistogramSpec
-) -> dict[str, object]:
+def _histogram(counts: pl.DataFrame, low: float, high: float, spec: HistogramSpec) -> Histogram:
     """`counts` are value counts of the rounded values."""
     if counts.height <= spec.discrete_max_distinct:
-        bars = [
-            {"x0": v + 0.0, "x1": v + 0.0, "count": c}
+        bars = tuple(
+            Bar(v + 0.0, v + 0.0, c)
             for v, c in counts.sort("value").select("value", "count").iter_rows()
-        ]
-        return {"kind": "discrete", "bars": bars}
+        )
+        return Histogram("discrete", bars)
     width = (high - low) / spec.bins
     index = ((pl.col("value") - low) / width).floor().cast(pl.Int64).clip(0, spec.bins - 1)
     per_bin = dict(
@@ -81,12 +108,13 @@ def _histogram(
         .select("bin", "count")
         .iter_rows()
     )
-    bars = [
-        {"x0": low + i * width, "x1": low + (i + 1) * width, "count": per_bin.get(i, 0)}
-        for i in range(spec.bins)
-    ]
-    return {"kind": "bins", "bars": bars}
+    bars = tuple(
+        Bar(low + i * width, low + (i + 1) * width, per_bin.get(i, 0)) for i in range(spec.bins)
+    )
+    return Histogram("bins", bars)
 
 
 def _float(value: object) -> float | None:
-    return None if value is None else float(value)  # type: ignore[arg-type]
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)

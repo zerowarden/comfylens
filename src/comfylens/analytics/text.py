@@ -3,8 +3,6 @@
 import re
 import unicodedata
 from collections.abc import Iterator
-from importlib import resources
-from pathlib import Path
 
 _LORA_TAG = re.compile(r"<(?:lora|lyco):[^>]*>")
 # "(text:1.2)" with unescaped parentheses and no nested ones; applied until nothing changes.
@@ -62,16 +60,6 @@ def tokens(segment: str) -> list[str]:
 
 
 _NUMBER = re.compile(r"[\d.,'-]+")
-
-
-def load_stopwords(path: str = "") -> frozenset[str]:
-    """The bundled list, or one word per line from `path`; # starts a comment."""
-    if path:
-        text = Path(path).expanduser().read_text("utf-8")
-    else:
-        text = resources.files("comfylens.data").joinpath("stopwords_en.txt").read_text("utf-8")
-    words = (line.split("#", 1)[0].strip().lower() for line in text.splitlines())
-    return frozenset(w for w in words if w)
 
 
 def units(

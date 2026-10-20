@@ -16,7 +16,7 @@ def test_api_prompt_workflow_and_other():
     assert found.kinds == {"prompt": "api_prompt", "workflow": "workflow", "other": "json"}
     assert found.api_prompt == API
     assert found.workflow == WORKFLOW
-    assert found.warnings == []
+    assert found.warnings == ()
 
 
 def test_api_prompt_needs_80_percent_nodes():
@@ -38,7 +38,7 @@ def test_agreeing_key_is_preferred():
     other_api = {"9": {"class_type": "Other", "inputs": {}}}
     found = classify({"UserComment": json.dumps(other_api), "prompt": json.dumps(API)})
     assert found.api_prompt == API
-    assert found.warnings == []
+    assert found.warnings == ()
 
 
 def test_nan_and_infinity_parse():

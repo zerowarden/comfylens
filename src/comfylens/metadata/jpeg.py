@@ -10,15 +10,16 @@ import html
 import json
 import re
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from io import BytesIO
+from types import MappingProxyType
 from typing import Any
 
 from PIL import Image
 
 from comfylens.metadata.png import decode_text
-from comfylens.metadata.types import Scan, TextHit, Truncated, until_truncated
+from comfylens.metadata.types import MetadataError, Scan, TextHit, Truncated, until_truncated
 from comfylens.metadata.xmp import XML_LI, read_tags
 from comfylens.warn import Code, Warn
 
@@ -35,13 +36,15 @@ _APP1, _COM = 0xE1, 0xFE
 _EXIF_IFD = 0x8769
 _USER_COMMENT = 0x9286
 _IMAGE_DESCRIPTION = 0x010E
-_TAG_NAMES = {0x0110: "Model", 0x010F: "Make", 0x010E: "ImageDescription"}
+_TAG_NAMES: Mapping[int, str] = MappingProxyType(
+    {0x0110: "Model", 0x010F: "Make", 0x010E: "ImageDescription"}
+)
 
 # ComfyUI-style "prompt:{...}": an identifier, a colon, then a JSON object.
 _PREFIXED = re.compile(r"\s*([A-Za-z_][\w-]{0,63}):\s*(?=\{)")
 
 
-class NotJPEG(ValueError):
+class NotJPEG(MetadataError):
     """The data does not start with a JPEG SOI marker."""
 
 
@@ -97,13 +100,13 @@ def read_jpeg(data: bytes | memoryview) -> Scan:
     return Scan(
         "jpeg",
         *_size(view, segments),
-        hits=hits,
-        warnings=warnings,
-        tags=next((tags for _, tags in reversed(own) if tags is not None), []),
+        hits=tuple(hits),
+        warnings=tuple(warnings),
+        tags=next((tuple(tags) for _, tags in reversed(own) if tags is not None), ()),
     )
 
 
-def _size(view: memoryview, segments: list[Segment]) -> tuple[int, int]:
+def _size(view: memoryview, segments: Sequence[Segment]) -> tuple[int, int]:
     """Width and height from the first SOF, else from Pillow."""
     sof = next(
         (s.payload for s in segments if s.marker in _SOF_MARKERS and len(s.payload) >= 5), None

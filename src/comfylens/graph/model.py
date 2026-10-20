@@ -1,6 +1,8 @@
 """Graph model of a ComfyUI API prompt."""
 
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import Any
 
 from comfylens.metadata import is_api_node
@@ -12,35 +14,45 @@ class Link:
     slot: int  # output index on src
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class Node:
     id: str
     class_type: str
     title: str | None  # _meta.title
-    inputs: dict[str, Any]  # literal values or Link
-    extra: dict[str, Any]  # other node-level keys, e.g. is_changed
-
-    def link(self, name: str) -> Link | None:
-        value = self.inputs.get(name)
-        return value if isinstance(value, Link) else None
-
-    def literal(self, name: str) -> Any:
-        """The literal value of input `name`; None when absent or linked."""
-        value = self.inputs.get(name)
-        return None if isinstance(value, Link) else value
+    inputs: Mapping[str, Any]  # literal values or Link
+    extra: Mapping[str, Any]  # other node-level keys, e.g. is_changed
 
 
-@dataclass(slots=True)
+def input_link(node: Node, name: str) -> Link | None:
+    """The link on input `name`, or None when it is absent or literal."""
+    value = node.inputs.get(name)
+    return value if isinstance(value, Link) else None
+
+
+def input_literal(node: Node, name: str) -> Any:
+    """The literal value of input `name`; None when absent or linked."""
+    value = node.inputs.get(name)
+    return None if isinstance(value, Link) else value
+
+
+@dataclass(frozen=True, slots=True)
 class Graph:
-    nodes: dict[str, Node]
-    # src id -> [(dst id, input name, slot)]
-    consumers: dict[str, list[tuple[str, str, int]]] = field(default_factory=dict)
+    nodes: Mapping[str, Node]
+    # src id -> ((dst id, input name, slot), ...)
+    consumers: Mapping[str, tuple[tuple[str, str, int], ...]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
     # (node id, input name) of links that never executed: the branch a constant switch did not
-    # select. Set by reachability analysis; every upstream walk skips them.
-    inactive: set[tuple[str, str]] = field(default_factory=set)
+    # select. Set by the caller before reachability analysis; every upstream walk skips them.
+    inactive: frozenset[tuple[str, str]] = frozenset()
 
 
-def parse_graph(prompt: dict[str, Any]) -> Graph:
+def with_inactive(graph: Graph, inactive: frozenset[tuple[str, str]]) -> Graph:
+    """A copy of `graph` whose upstream walks skip the links a switch did not execute."""
+    return replace(graph, inactive=inactive)
+
+
+def parse_graph(prompt: Mapping[str, Any]) -> Graph:
     """Build a Graph from an API prompt. Entries that are not nodes are skipped."""
     raw = {str(k): v for k, v in prompt.items() if is_api_node(v)}
     nodes: dict[str, Node] = {}
@@ -59,13 +71,18 @@ def parse_graph(prompt: dict[str, Any]) -> Graph:
             id=node_id,
             class_type=value["class_type"],
             title=title if isinstance(title, str) else None,
-            inputs=inputs,
-            extra={k: v for k, v in value.items() if k not in ("class_type", "inputs", "_meta")},
+            inputs=MappingProxyType(inputs),
+            extra=MappingProxyType(
+                {k: v for k, v in value.items() if k not in ("class_type", "inputs", "_meta")}
+            ),
         )
-    return Graph(nodes, consumers)
+    return Graph(
+        MappingProxyType(nodes),
+        MappingProxyType({k: tuple(v) for k, v in consumers.items()}),
+    )
 
 
-def _is_link(value: Any, nodes: dict[str, Any]) -> bool:
+def _is_link(value: Any, nodes: Mapping[str, Any]) -> bool:
     # Exactly [node id in this graph, int]. Every other value is literal, including other lists.
     return (
         isinstance(value, list)

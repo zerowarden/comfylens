@@ -1,5 +1,4 @@
 from comfylens.analytics.text import (
-    load_stopwords,
     normalize,
     paragraphs,
     segments,
@@ -7,6 +6,7 @@ from comfylens.analytics.text import (
     tokens,
     units,
 )
+from comfylens.shell.text import load_stopwords
 
 
 def test_weight_syntax_and_brackets():

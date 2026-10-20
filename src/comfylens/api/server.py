@@ -4,23 +4,19 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime
 from functools import partial
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import Request
 
-from comfylens.analytics import (
-    Snapshot,
-    SnapshotStore,
-    apply_removal,
-    apply_rename,
-    apply_tags,
-)
+from comfylens.analytics import Snapshot, apply_removal, apply_rename, apply_tags
 from comfylens.api.collection_lookup import CollectionLookupMixin
 from comfylens.api.errors import ApiError, no_catalog
 from comfylens.api.search import SearchMixin
@@ -29,6 +25,7 @@ from comfylens.config import Config
 from comfylens.db import connect
 from comfylens.index import DEBOUNCE_MS, Indexer, IndexLock, LibraryWatcher, file_ops, fixer
 from comfylens.paths import catalog_path, collection_dir, lock_path
+from comfylens.shell.snapshot import SnapshotStore
 
 # An edit waits this long for the indexer's current transaction (an FTS rebuild of a large
 # library takes seconds) before it gives up as busy.
@@ -45,9 +42,13 @@ def stored_json(text: str | None) -> Any:
     return json.loads(text) if text else None
 
 
-MEDIA_TYPES = {"png": "image/png", "jpeg": "image/jpeg", "webp": "image/webp"}
+MEDIA_TYPES: Mapping[str, str] = MappingProxyType(
+    {"png": "image/png", "jpeg": "image/jpeg", "webp": "image/webp"}
+)
 # Thumbnails and collection originals are named by content hash, so they never change.
-IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
+IMMUTABLE: Mapping[str, str] = MappingProxyType(
+    {"Cache-Control": "public, max-age=31536000, immutable"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,10 +198,16 @@ class Server(SearchMixin, CollectionLookupMixin):
         with self._editing() as conn:
             renamed = file_ops.rename_file(self.root, conn, self.config, file_id, name)
 
-            def patch(snap: Snapshot) -> None:
+            def patch(snap: Snapshot) -> Snapshot:
                 if renamed.replaced is not None:
-                    apply_removal(snap, [renamed.replaced])
-                apply_rename(snap, file_id, renamed.rel_path, renamed.generated_at)
+                    snap = apply_removal(snap, [renamed.replaced])
+                return apply_rename(
+                    snap,
+                    file_id,
+                    renamed.rel_path,
+                    renamed.generated_at,
+                    datetime.fromtimestamp(renamed.generated_at).date(),
+                )
 
             self.store.patch(patch)
         self._index_again_if_running()

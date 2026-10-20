@@ -5,7 +5,7 @@ from typing import Any
 
 from comfylens.extract.constants import source_literal
 from comfylens.extract.registry import REGISTRY, Role
-from comfylens.graph import Graph, Link, Node, Switch
+from comfylens.graph import Graph, Link, Node, Switch, input_link
 
 
 def inactive_inputs(graph: Graph, switches: Mapping[str, Switch]) -> set[tuple[str, str]]:
@@ -21,7 +21,7 @@ def inactive_inputs(graph: Graph, switches: Mapping[str, Switch]) -> set[tuple[s
         chosen, other = (
             (switch.on_true, switch.on_false) if condition else (switch.on_false, switch.on_true)
         )
-        if switch.soft and node.link(chosen) is None:
+        if switch.soft and input_link(node, chosen) is None:
             chosen, other = other, chosen
         inactive.add((node.id, other))
     return inactive
@@ -40,7 +40,7 @@ def through_switches(graph: Graph, link: Link | None) -> Link | None:
         active = [
             selected
             for name in (entry.fields["on_true"], entry.fields["on_false"])
-            if (node.id, name) not in graph.inactive and (selected := node.link(name))
+            if (node.id, name) not in graph.inactive and (selected := input_link(node, name))
         ]
         link = active[0] if len(active) == 1 else None
     return link
@@ -63,7 +63,7 @@ def follow(graph: Graph, link: Link | None, input_name: str) -> Iterator[Node]:
         seen.add(followed.src)
         node = graph.nodes[followed.src]
         yield node
-        link = node.link(input_name)
+        link = input_link(node, input_name)
 
 
 def constant_bool(graph: Graph, node: Node, name: str) -> bool | None:

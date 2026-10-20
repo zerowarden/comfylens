@@ -5,8 +5,7 @@ prompt key; a query joins the scope's image count per key onto them and aggregat
 """
 
 import itertools
-from collections.abc import Sequence
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Any, Literal
@@ -15,7 +14,7 @@ import polars as pl
 import xxhash
 
 from comfylens.analytics.loras import EXAMPLES, recent_examples
-from comfylens.analytics.text import load_stopwords, sentences, units
+from comfylens.analytics.text import sentences, units
 from comfylens.config import PromptsConfig
 from comfylens.extract import prompt_key
 
@@ -28,7 +27,6 @@ TOP_DISTINCT = 50
 SUBSUME_CANDIDATES = 500
 SUBSUME_SHARE = 0.9
 SMALL_SCOPE = 10  # below this many images, keep terms seen once
-_POOL_THRESHOLD = 5000  # distinct prompts; fewer are segmented in-process
 # Near-duplicate sentences: the number of most frequent sentences compared per family and how
 # many clusters the UI receives. The similarity threshold is prompts.cluster_similarity.
 CLUSTER_CANDIDATES = 100
@@ -58,35 +56,29 @@ def empty_prompt_frames() -> PromptFrames:
     )
 
 
-def build_prompt_frames(
+def prompt_texts(
     rows: Sequence[tuple[int, str | None, str | None]],
-    config: PromptsConfig,
-    workers: int = 1,
-) -> PromptFrames:
-    """`rows` are (file_id, positive_prompt, negative_prompt); `workers` for the pool path."""
+) -> tuple[list[tuple[int, int | None, int | None]], dict[int, str]]:
+    """File prompt keys and the distinct texts they name."""
     texts: dict[int, str] = {}
-    file_keys = []
+    file_keys: list[tuple[int, int | None, int | None]] = []
     for file_id, positive, negative in rows:
-        keys = []
+        keys: list[int | None] = []
         for text in (positive, negative):
             key = prompt_key(text)
             if key is not None:
                 texts.setdefault(key, text or "")
             keys.append(key)
-        file_keys.append((file_id, *keys))
+        file_keys.append((file_id, keys[0], keys[1]))
+    return file_keys, texts
 
-    items = list(texts.items())
-    stopwords = load_stopwords(config.stopwords_file)
-    args = (stopwords, config.max_phrase_words, config.max_ngram)
-    if len(items) < _POOL_THRESHOLD:
-        parts = [_segment(items, *args)]
-    else:
-        workers = max(1, workers)
-        size = max(500, len(items) // (workers * 4))
-        chunks = [items[i : i + size] for i in range(0, len(items), size)]
-        with ProcessPoolExecutor(workers) as pool:
-            parts = list(pool.map(_segment, chunks, *([a] * len(chunks) for a in args)))
 
+def frames_from(
+    file_keys: Sequence[tuple[int, int | None, int | None]],
+    texts: Mapping[int, str],
+    parts: Sequence[tuple[pl.DataFrame, pl.DataFrame]],
+) -> PromptFrames:
+    """Assemble segmented chunks into the frames every prompt statistic reads."""
     return PromptFrames(
         file_keys=pl.DataFrame(file_keys, schema=_FILE_KEYS_SCHEMA, orient="row"),
         texts=pl.DataFrame(
@@ -117,6 +109,16 @@ def _segment(
         pl.DataFrame(sentence_rows, schema=_SENTENCES_SCHEMA, orient="row"),
         pl.DataFrame(unit_rows, schema=_UNITS_SCHEMA, orient="row"),
     )
+
+
+def segment_prompts(
+    items: Sequence[tuple[int, str]],
+    stopwords: frozenset[str],
+    max_phrase_words: int,
+    max_ngram: int,
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Sentences and units of each distinct prompt; safe to run in a pool worker."""
+    return _segment(list(items), stopwords, max_phrase_words, max_ngram)
 
 
 def analyze_prompts(
@@ -205,54 +207,65 @@ def _group(
     counts = _drop_subsumed(counts)
     clusters = _clusters(frames, keyed, sentence_df, excluded, total, config.cluster_similarity)
 
-    def terms(kind: str) -> list[dict[str, Any]]:
-        top = (
-            counts.filter(pl.col("kind") == kind)
-            .sort("df", "term", descending=[True, False])
-            .head(TOP_TERMS)
-        )
-        return [
-            {"term": t, "df": d, "share": d / total}
-            for t, d in top.select("term", "df").iter_rows()
-        ]
-
-    distinct = (
-        per_key.sort("count", "key", descending=[True, False])
-        .head(TOP_DISTINCT)
-        .join(frames.texts, on="key", how="left", maintain_order="left")
-    )
     return {
         "family": group,
         "images": images,
         "distinct_total": per_key.height,
         "all_template": all_template,
-        "templates": [
-            {"text": text, "df": df, "share": df / total}
-            for text, df in templates.sort("df", "text", descending=[True, False])
-            .select("text", "df")
-            .iter_rows()
-        ],
-        "phrases": terms("phrase"),
-        "unigrams": terms("1g"),
-        "bigrams": terms("2g"),
-        "trigrams": terms("3g"),
+        "templates": _template_rows(templates, total),
+        **_term_rows(counts, total),
         "clusters": clusters,
-        "distinct": [
-            {
-                "key": f"{key:016x}",
-                "text": text,
-                "count": count,
-                "share": count / images,
-                "first": first,
-                "last": last,
-                "examples": ex,
-                "example_hashes": ex_hashes,
-            }
-            for key, count, first, last, ex, ex_hashes, text in distinct.select(
-                "key", "count", "first", "last", "ex", "ex_hashes", "text"
-            ).iter_rows()
-        ],
+        "distinct": _distinct_rows(per_key, frames, images),
     }
+
+
+def _term_rows(counts: pl.DataFrame, total: int) -> dict[str, list[dict[str, Any]]]:
+    names = {"phrase": "phrases", "1g": "unigrams", "2g": "bigrams", "3g": "trigrams"}
+    return {
+        name: [
+            {"term": t, "df": d, "share": d / total}
+            for t, d in counts.filter(pl.col("kind") == kind)
+            .sort("df", "term", descending=[True, False])
+            .head(TOP_TERMS)
+            .select("term", "df")
+            .iter_rows()
+        ]
+        for kind, name in names.items()
+    }
+
+
+def _template_rows(templates: pl.DataFrame, total: int) -> list[dict[str, Any]]:
+    return [
+        {"text": text, "df": df, "share": df / total}
+        for text, df in templates.sort("df", "text", descending=[True, False])
+        .select("text", "df")
+        .iter_rows()
+    ]
+
+
+def _distinct_rows(
+    per_key: pl.DataFrame, frames: PromptFrames, images: int
+) -> list[dict[str, Any]]:
+    distinct = (
+        per_key.sort("count", "key", descending=[True, False])
+        .head(TOP_DISTINCT)
+        .join(frames.texts, on="key", how="left", maintain_order="left")
+    )
+    return [
+        {
+            "key": f"{key:016x}",
+            "text": text,
+            "count": count,
+            "share": count / images,
+            "first": first,
+            "last": last,
+            "examples": ex,
+            "example_hashes": ex_hashes,
+        }
+        for key, count, first, last, ex, ex_hashes, text in distinct.select(
+            "key", "count", "first", "last", "ex", "ex_hashes", "text"
+        ).iter_rows()
+    ]
 
 
 def _similar(left: str, right: str, threshold: float) -> bool:

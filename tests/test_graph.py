@@ -3,11 +3,11 @@ import re
 import pytest
 from graph_builder import GraphBuilder, basic_txt2img
 
-from comfylens.extract.pipeline import extract_outcome
+from comfylens.extract.pipeline import extract_prompt
 from comfylens.extract.registry import SAMPLER_CLASSES, SWITCHES
 from comfylens.extract.switches import inactive_inputs
-from comfylens.graph.model import Link, parse_graph
-from comfylens.graph.reachability import analyze_reachability
+from comfylens.graph.model import Link, parse_graph, with_inactive
+from comfylens.graph.reachability import GraphCycle, analyze_reachability
 from comfylens.warn import Code
 
 OUTPUTS = frozenset({"SaveImage", "PreviewImage"})
@@ -15,10 +15,9 @@ OUTPUT_NAMES = re.compile(r"(?i)(save|preview)")
 
 
 def reach(g: GraphBuilder):
-    graph = parse_graph(g.prompt)
-    return analyze_reachability(
-        graph, OUTPUTS, OUTPUT_NAMES, SAMPLER_CLASSES, inactive_inputs(graph, SWITCHES)
-    )
+    parsed = parse_graph(g.prompt)
+    graph = with_inactive(parsed, frozenset(inactive_inputs(parsed, SWITCHES)))
+    return analyze_reachability(graph, OUTPUTS, OUTPUT_NAMES, SAMPLER_CLASSES)
 
 
 @pytest.mark.parametrize(
@@ -64,7 +63,7 @@ def test_parse_keeps_meta_extra_dicts_and_opaque_ids():
     assert node.extra == {"is_changed": ["abc"]}
     assert node.inputs["lora_1"] == {"on": True}
     assert graph.nodes["7"].inputs["image"] == Link("12:5", 1)
-    assert graph.consumers == {"12:5": [("7", "image", 1)]}
+    assert graph.consumers == {"12:5": (("7", "image", 1),)}
     assert "junk" not in graph.nodes
 
 
@@ -73,15 +72,15 @@ def test_dead_branch_and_dangling_node_are_unreachable():
     g.node("20", "LoraLoaderModelOnly", lora_name="x.safetensors", model=("1", 0))
     g.node("21", "VAEEncodeForInpaint", grow_mask_by=6)
     r = reach(g)
-    assert r.outputs == ["9"]
+    assert r.outputs == ("9",)
     assert r.reachable == {"1", "2", "3", "4", "5", "6", "7", "8", "9"}
-    assert r.warnings == []
+    assert r.warnings == ()
 
 
 def test_topological_order_breaks_ties_by_id_string():
     r = reach(basic_txt2img())
     # Roots 1, 2, 3, 6 are ready together; "4" < "5" < "6" as strings.
-    assert r.order == ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    assert r.order == ("1", "2", "3", "4", "5", "6", "7", "8", "9")
     assert r.rank["7"] == 6
 
 
@@ -90,7 +89,7 @@ def test_output_name_regex_needs_no_consumers():
     g.node("9", "Image Saver Custom", images=("8", 0))  # unknown class, matches by name
     g.node("10", "PreviewBridge", images=("7", 0))  # matches by name but is consumed
     g.node("11", "Consumer", x=("10", 0))
-    assert reach(g).outputs == ["9"]
+    assert reach(g).outputs == ("9",)
 
 
 def test_no_output_node_falls_back_to_samplers():
@@ -98,18 +97,16 @@ def test_no_output_node_falls_back_to_samplers():
     del g.prompt["9"]
     del g.prompt["8"]
     r = reach(g)
-    assert r.outputs == []
+    assert r.outputs == ()
     assert "7" in r.reachable and "3" not in r.reachable
     assert [w.code for w in r.warnings] == [Code.NO_OUTPUT_NODE]
 
 
-def test_extract_outcome_reports_a_graph_cycle(config):
+def test_extract_reports_a_graph_cycle(config):
     g = basic_txt2img()
     g.node("4", "CLIPTextEncode", text="loop", clip=("2", 0), extra_in=("7", 0))
-    out = extract_outcome(g.prompt, config)
-    assert out.status == "error" and out.error is not None
-    assert out.error.startswith("GRAPH_CYCLE")
-    assert [w.code for w in out.warnings] == [Code.GRAPH_CYCLE]
+    with pytest.raises(GraphCycle):
+        extract_prompt(g.prompt, config)
 
 
 def test_multiple_output_branches():
@@ -137,7 +134,7 @@ def test_multiple_output_branches():
 def test_two_outputs_of_one_sampler_is_one_branch():
     g = basic_txt2img()
     g.node("19", "PreviewImage", images=("8", 0))
-    assert reach(g).warnings == []
+    assert reach(g).warnings == ()
 
 
 def two_pass(switch_class: str, condition, *, condition_input: str = "switch") -> GraphBuilder:

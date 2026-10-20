@@ -1,12 +1,12 @@
 """Selection and filters -> the files a request covers."""
 
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date
-from typing import Annotated, Any, Literal, Protocol
+from types import MappingProxyType
+from typing import Any, Literal, Protocol
 
 import polars as pl
-from pydantic import BaseModel, Field
 
 from comfylens.analytics.collection import has_hash
 from comfylens.analytics.snapshot import NO_METADATA, Snapshot
@@ -51,62 +51,70 @@ class _NoLookup:
 NO_LOOKUP: Lookup = _NoLookup()  # matches nothing: for callers without a server
 
 NumericFilterField = Literal["steps", "cfg", "denoise", "guidance", "shift"]
-# A segmented sentence's xxh3_64 hash as 16 lowercase hex digits.
-SentenceKey = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
+# A segmented sentence's xxh3_64 hash as 16 lowercase hex digits; validated at the API boundary.
+type SentenceKey = str
 
 
-class LoraFilter(BaseModel):
-    names: list[str] = []
+@dataclass(frozen=True, slots=True)
+class LoraFilter:
+    names: tuple[str, ...] = ()
     mode: Literal["any", "all"] = "any"
 
 
-class Filters(BaseModel):
-    tags: list[str] = []  # files holding any of them
-    families: list[str] = []  # "(no metadata)" matches files without a generations row
-    base_models: list[str] = []
-    samplers: list[str] = []
-    schedulers: list[str] = []
+@dataclass(frozen=True, slots=True)
+class Filters:
+    tags: tuple[str, ...] = ()  # files holding any of them
+    families: tuple[str, ...] = ()  # "(no metadata)" matches files without a generations row
+    base_models: tuple[str, ...] = ()
+    samplers: tuple[str, ...] = ()
+    schedulers: tuple[str, ...] = ()
     loras: LoraFilter = LoraFilter()
     date_from: date | None = None  # inclusive, local dates of generated_at
     date_to: date | None = None
-    statuses: list[Status] = []
+    statuses: tuple[Status, ...] = ()
     text: str = ""  # prompt search, both sides
-    numeric: dict[NumericFilterField, tuple[float, float]] = {}  # inclusive ranges
+    numeric: Mapping[NumericFilterField, tuple[float, float]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )  # inclusive ranges
     saved: bool | None = None  # content hash linked to any saved prompt (or to none)
     saved_prompt: int | None = None  # one saved prompt's files: linked, or the same prompt
-    sentences: list[SentenceKey] = []  # similar-sentence cluster: the member sentence hashes
+    sentences: tuple[SentenceKey, ...] = ()  # similar-sentence cluster: member hashes
 
 
-class Scope(BaseModel):
-    selection: list[int] = []  # non-empty: the scope as-is, filters ignored
+@dataclass(frozen=True, slots=True)
+class Scope:
+    selection: tuple[int, ...] = ()  # non-empty: the scope as-is, filters ignored
     filters: Filters = Filters()
 
 
-_LIST_FILTERS = {
-    "families": "model_family",
-    "base_models": "base_model",
-    "samplers": "sampler_name",
-    "schedulers": "scheduler",
-    "statuses": "status",
-}
+_LIST_FILTERS: Mapping[str, str] = MappingProxyType(
+    {
+        "families": "model_family",
+        "base_models": "base_model",
+        "samplers": "sampler_name",
+        "schedulers": "scheduler",
+        "statuses": "status",
+    }
+)
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class Resolved:
-    info: dict[str, Any]  # ScopeInfo
+    info: Mapping[str, Any]  # ScopeInfo
     files: pl.DataFrame  # every file in scope
     rows: pl.DataFrame  # analyzed: with a generations row, deduplicated, plus a "group" column
 
-    def groups(self) -> list[tuple[str, pl.DataFrame]]:
-        """Per family, largest first; families are never mixed."""
-        sizes = self.rows.group_by("group").len().sort("len", "group", descending=[True, False])
-        return [(g, self.rows.filter(pl.col("group") == g)) for g in sizes["group"]]
+
+def groups(resolved: Resolved) -> list[tuple[str, pl.DataFrame]]:
+    """Per family, largest first; families are never mixed."""
+    sizes = resolved.rows.group_by("group").len().sort("len", "group", descending=[True, False])
+    return [(g, resolved.rows.filter(pl.col("group") == g)) for g in sizes["group"]]
 
 
 def is_filtered(f: Filters) -> bool:
     # Blank search text, and a LoRA mode without LoRAs, filter nothing.
     loras = f.loras if f.loras.names else LoraFilter()
-    return f.model_copy(update={"text": f.text.strip(), "loras": loras}) != Filters()
+    return replace(f, text=f.text.strip(), loras=loras) != Filters()
 
 
 def filter_files(
@@ -114,7 +122,7 @@ def filter_files(
 ) -> pl.DataFrame:
     """Files matching every filter; empty filters mean the whole library."""
     if ignore_dates:
-        f = f.model_copy(update={"date_from": None, "date_to": None})
+        f = replace(f, date_from=None, date_to=None)
     conditions = [
         *(
             _in_list(column, values)
@@ -127,7 +135,7 @@ def filter_files(
     return snap.images.filter(*conditions) if conditions else snap.images
 
 
-def _in_list(column: str, values: list[str]) -> pl.Expr:
+def _in_list(column: str, values: Sequence[str]) -> pl.Expr:
     condition = pl.col(column).is_in(values)
     # "(no metadata)" is the family of files without a generations row.
     no_family = column == "model_family" and NO_METADATA in values
@@ -192,7 +200,7 @@ _RULES: tuple[_Rule, ...] = (
 )
 
 
-def _lora_ids(snap: Snapshot, names: list[str], mode: str) -> pl.Series:
+def _lora_ids(snap: Snapshot, names: Sequence[str], mode: str) -> pl.Series:
     uses = snap.loras.filter(pl.col("name").is_in(names))
     if mode == "all":
         wanted = len(set(names))

@@ -1,5 +1,6 @@
 from graph_builder import GraphBuilder, basic_txt2img
 
+from comfylens.extract import primary
 from comfylens.warn import Code
 
 
@@ -132,7 +133,9 @@ def test_two_stage_hires_ordering(config):
     g.node("8", "VAEDecode", samples=("16", 0), vae=("3", 0))
     e = g.extract(config)
     assert [(s.index, s.node_id, s.denoise) for s in e.stages] == [(0, "7", 1.0), (1, "16", 0.45)]
-    assert e.primary is not None and e.primary.node_id == "7"
+    primary_stage = primary(e)
+    assert primary_stage is not None
+    assert primary_stage.node_id == "7"
     assert e.latent_source == "EmptyLatentImage"  # from the primary stage
 
 
@@ -156,6 +159,6 @@ def test_no_sampler_is_informational(config):
     g.node("1", "IdeogramV4", prompt="a poster", aspect_ratio="1:1", seed=5)
     g.node("2", "SaveImage", images=("1", 0))
     e = g.extract(config)
-    assert e.stages == []
+    assert e.stages == ()
     assert [w.code for w in e.warnings] == [Code.NO_SAMPLER]
     assert e.model_family == "ideogram"

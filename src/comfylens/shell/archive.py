@@ -15,20 +15,19 @@ import time
 import zipfile
 from dataclasses import dataclass
 from datetime import date
-from typing import IO, Any, Literal
-
-from pydantic import BaseModel, Field, ValidationError
+from typing import IO, Any
 
 from comfylens.collection.drafts import MAX_UPLOAD_BYTES, UnsupportedImage, identify
-from comfylens.collection.models import (
-    EXTENSIONS,
-    MAX_TITLE,
-    Hash,
-    OriginalFormat,
-    PromptSettings,
-)
+from comfylens.collection.models import EXTENSIONS
 from comfylens.collection.store import CollectionStore, InvalidInput
 from comfylens.metadata import hash_content
+from comfylens.shell.codecs import (
+    ArchiveOriginal,
+    ArchivePrompt,
+    Manifest,
+    ManifestError,
+    parse_manifest,
+)
 
 MANIFEST = "comfylens-collection.json"
 FORMAT = "comfylens-collection"
@@ -43,45 +42,6 @@ def export_filename(day: date) -> str:
 
 class InvalidArchive(ValueError):
     """Not a collection archive this comfylens can import; the message says why."""
-
-
-class ArchiveImage(BaseModel):
-    content_hash: Hash
-    role: Literal["reference", "attempt"]
-    position: int = Field(ge=0)
-
-
-class ArchivePrompt(BaseModel):
-    uid: Hash
-    title: str = Field(min_length=1, max_length=MAX_TITLE)
-    positive: str
-    negative: str
-    notes: str
-    source_url: str | None
-    model_family: str | None
-    settings: PromptSettings
-    tags: list[str]
-    images: list[ArchiveImage]
-    created_at: int
-    updated_at: int
-
-
-class ArchiveOriginal(BaseModel):
-    content_hash: Hash
-    format: OriginalFormat
-    width: int = Field(ge=0)
-    height: int = Field(ge=0)
-    size: int = Field(ge=0, le=MAX_UPLOAD_BYTES)
-    api_prompt: str | None
-    workflow: str | None
-
-
-class Manifest(BaseModel):
-    format: Literal["comfylens-collection"]
-    version: int
-    exported_at: int
-    prompts: list[ArchivePrompt]
-    originals: list[ArchiveOriginal]
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,12 +106,11 @@ def import_zip(store: CollectionStore, source: IO[bytes]) -> ImportStats:
         raise InvalidArchive("not a zip file") from e
     with z:
         manifest = _manifest(z)
-        for o in manifest.originals:
-            _import_original(z, store, o)
+        originals = [_import_original(z, store, o) for o in manifest.originals]
     try:
         added, skipped = store.import_rows(
             [p.model_dump() for p in manifest.prompts],
-            [o.model_dump() for o in manifest.originals],
+            [o.model_dump() for o in originals],
         )
     except InvalidInput as e:
         raise InvalidArchive(f"a prompt in the archive is invalid: {e}") from e
@@ -171,14 +130,14 @@ def _manifest(z: zipfile.ZipFile) -> Manifest:
             f"the archive is version {version}; this comfylens reads up to {VERSION}"
         )
     try:
-        return Manifest.model_validate(raw)
-    except ValidationError as e:
-        first = e.errors()[0]
-        where = ".".join(str(p) for p in first["loc"])
-        raise InvalidArchive(f"the manifest is invalid at {where}: {first['msg']}") from e
+        return parse_manifest(raw)
+    except ManifestError as e:
+        raise InvalidArchive(str(e)) from e
 
 
-def _import_original(z: zipfile.ZipFile, store: CollectionStore, o: ArchiveOriginal) -> None:
+def _import_original(
+    z: zipfile.ZipFile, store: CollectionStore, o: ArchiveOriginal
+) -> ArchiveOriginal:
     """Check an image against its manifest entry, store it, and fill in its true size."""
     member = _member(o)
     data = _read(z, member, MAX_UPLOAD_BYTES)
@@ -191,4 +150,4 @@ def _import_original(z: zipfile.ZipFile, store: CollectionStore, o: ArchiveOrigi
     if fmt != o.format:
         raise InvalidArchive(f"{member} is not a {o.format.upper()} image")
     store.write_file(o.content_hash, fmt, data)
-    o.width, o.height, o.size = width, height, len(data)
+    return o.model_copy(update={"width": width, "height": height, "size": len(data)})

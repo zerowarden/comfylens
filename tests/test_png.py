@@ -40,7 +40,7 @@ def test_dimensions_and_text_chunks():
         ("plain", "über", "png:iTXt"),
         ("packed", "zipped ü", "png:iTXt"),
     ]
-    assert scan.warnings == []
+    assert scan.warnings == ()
 
 
 def test_text_decodes_utf8_then_latin1():

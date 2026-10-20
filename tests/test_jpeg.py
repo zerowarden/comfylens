@@ -26,7 +26,7 @@ def hits(data: bytes) -> list[tuple[str, str, str]]:
 
 def test_dimensions_from_sof():
     scan = read_jpeg(jpeg(size=(24, 10)))
-    assert (scan.format, scan.width, scan.height, scan.hits) == ("jpeg", 24, 10, [])
+    assert (scan.format, scan.width, scan.height, scan.hits) == ("jpeg", 24, 10, ())
 
 
 def test_probe1_ifd0_prefixed_values():

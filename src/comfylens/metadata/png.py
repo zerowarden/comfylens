@@ -2,10 +2,18 @@
 
 import struct
 import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
-from comfylens.metadata.types import MAX_TEXT_BYTES, Scan, TextHit, Truncated, until_truncated
+from comfylens.metadata.types import (
+    MAX_TEXT_BYTES,
+    MetadataError,
+    Scan,
+    TextHit,
+    Truncated,
+    until_truncated,
+)
 from comfylens.metadata.xmp import read_tags
 from comfylens.warn import Code, Warn
 
@@ -15,7 +23,7 @@ _CHUNK_HEADER = struct.Struct(">I4s")
 _IHDR = struct.Struct(">II")
 
 
-class NotPNG(ValueError):
+class NotPNG(MetadataError):
     """The data does not start with the PNG signature."""
 
 
@@ -67,9 +75,9 @@ def read_png(data: bytes | memoryview) -> Scan:
     return Scan(
         "png",
         *_IHDR.unpack_from(ihdr),
-        hits=[hit for hit, tags in own if tags is None],
-        warnings=warnings,
-        tags=next((tags for _, tags in reversed(own) if tags is not None), []),
+        hits=tuple(hit for hit, tags in own if tags is None),
+        warnings=tuple(warnings),
+        tags=next((tuple(tags) for _, tags in reversed(own) if tags is not None), ()),
     )
 
 
@@ -87,11 +95,13 @@ def _itxt_payload(rest: bytes) -> bytes | None:
 
 
 # What follows a text chunk's keyword, by chunk type, to its text bytes.
-_TEXT_PAYLOADS: dict[bytes, Callable[[bytes], bytes | None]] = {
-    b"tEXt": lambda rest: rest,
-    b"zTXt": lambda rest: _inflate(rest[1:]),  # one compression-method byte, then zlib data
-    b"iTXt": _itxt_payload,
-}
+_TEXT_PAYLOADS: Mapping[bytes, Callable[[bytes], bytes | None]] = MappingProxyType(
+    {
+        b"tEXt": lambda rest: rest,
+        b"zTXt": lambda rest: _inflate(rest[1:]),  # one compression-method byte, then zlib data
+        b"iTXt": _itxt_payload,
+    }
+)
 
 
 def text_chunk(ctype: bytes, data: bytes) -> TextHit | None:

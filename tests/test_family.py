@@ -1,8 +1,8 @@
 import pytest
 from graph_builder import basic_txt2img
 
-from comfylens.config import build_config
 from comfylens.extract.family import match_family
+from comfylens.shell.settings import build_config
 
 
 @pytest.mark.parametrize(

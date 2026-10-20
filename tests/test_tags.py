@@ -54,7 +54,7 @@ def test_round_trip_keeps_everything_else(make):
 @pytest.mark.parametrize("make", [png, jpeg], ids=["png", "jpeg"])
 def test_retagging_replaces_the_packet(make):
     retagged = write_tags(write_tags(make(), ["fox"]), ["owl"])
-    assert read_metadata(retagged).tags == ["owl"]
+    assert read_metadata(retagged).tags == ("owl",)
     assert retagged.count(NAMESPACE.encode()) == 1
     assert write_tags(retagged, []) == make()
 
@@ -90,7 +90,7 @@ def test_another_programs_xmp_is_never_replaced(data: bytes):
     with pytest.raises(CannotTag, match="another program"):
         write_tags(data, ["fox"])
     assert write_tags(data, []) == data  # nothing of ours to remove; theirs stays
-    assert read_metadata(data).tags == []
+    assert read_metadata(data).tags == ()
 
 
 @pytest.mark.parametrize("make", [png, jpeg], ids=["png", "jpeg"])
@@ -154,4 +154,8 @@ def test_other_tools_read_the_tags_as_keywords(tmp_path: Path, suffix: str):
     assert exiftool("-s3", "-validate", "-warning") == untagged  # no new warning
     # A tool that edits the keywords keeps the packet comfylens's own.
     exiftool("-q", "-overwrite_original", "-XMP-dc:Subject+=owl")
-    assert read_metadata(path.read_bytes()).tags == ["fox", "owl", "red & blue"]
+    assert read_metadata(path.read_bytes()).tags == (
+        "fox",
+        "owl",
+        "red & blue",
+    )

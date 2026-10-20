@@ -15,11 +15,9 @@ from comfylens.analytics.scope import NO_LOOKUP, Filters, Scope, filter_files, r
 from comfylens.analytics.snapshot import (
     NO_METADATA,
     Snapshot,
-    SnapshotStore,
     apply_removal,
     apply_rename,
     apply_tags,
-    snapshot_from_conn,
 )
 from comfylens.analytics.stats import compute_stats
 from comfylens.analytics.timeline import Bucket, timeline
@@ -34,7 +32,6 @@ __all__ = [
     "Scope",
     "Side",
     "Snapshot",
-    "SnapshotStore",
     "analyze_prompts",
     "apply_removal",
     "apply_rename",
@@ -49,6 +46,5 @@ __all__ = [
     "library_counts",
     "library_ids",
     "resolve",
-    "snapshot_from_conn",
     "timeline",
 ]

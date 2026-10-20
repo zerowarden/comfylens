@@ -18,22 +18,22 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, T
 from comfylens.collection import (
     CollectionStore,
     CollectionUnavailable,
-    InvalidArchive,
-    export_filename,
-    export_zip,
-    import_zip,
 )
-from comfylens.config import Config, ConfigError, load_config
+from comfylens.config import Config, ConfigError
 from comfylens.db import CatalogMissing, connect_readonly
-from comfylens.extract import analyze
+from comfylens.extract import ExtractionError, analyze, describe
 from comfylens.fileio import write_atomic
-from comfylens.index import Indexer, IndexLocked, IndexStatus, UnsafeLocation
+from comfylens.graph import GraphCycle
+from comfylens.index import Indexer, IndexLocked, IndexMode, IndexStatus, UnsafeLocation
 from comfylens.inspect_data import to_dict
 from comfylens.inspect_render import render_analysis
+from comfylens.metadata import MetadataError
 from comfylens.paths import catalog_path, collection_dir
 from comfylens.rc import RcError, scan_directory
 from comfylens.report_data import build_report
 from comfylens.report_render import render_report
+from comfylens.shell.archive import InvalidArchive, export_filename, export_zip, import_zip
+from comfylens.shell.settings import load_config
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 collection_app = typer.Typer(
@@ -121,7 +121,14 @@ def index_library(
 
         indexer = Indexer(root, config, workers=workers, on_status=show)
         try:
-            result = indexer.run(full=full, reextract_all=reextract)
+            mode = (
+                IndexMode.FULL
+                if full
+                else IndexMode.REEXTRACT
+                if reextract
+                else IndexMode.INCREMENTAL
+            )
+            result = indexer.run(mode=mode)
         except (IndexLocked, UnsafeLocation) as e:
             progress.stop()
             typer.echo(str(e), err=True)
@@ -286,7 +293,22 @@ def inspect_file(
 ) -> None:
     """Read one file and show what extraction finds. Touches no catalog."""
     config = _config()
-    result = analyze(file.read_bytes(), config)
+    try:
+        result = analyze(file.read_bytes(), config)
+    except (MetadataError, ExtractionError, GraphCycle) as e:
+        message = describe(e)
+        if as_json:
+            json.dump(
+                {"path": str(file), "status": "error", "error": message},
+                sys.stdout,
+                ensure_ascii=False,
+                indent=2,
+            )
+            sys.stdout.write("\n")
+        else:
+            Console().print(f"[bold]{file}[/]  [red]error[/]")
+            Console().print(f"[red]{message}[/]")
+        return
     if as_json:
         doc = {"path": str(file), **to_dict(result, config.graph.output_classes)}
         json.dump(doc, sys.stdout, ensure_ascii=False, indent=2)

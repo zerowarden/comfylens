@@ -1,6 +1,7 @@
 """Derived keys stored per file."""
 
 import json
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import xxhash
@@ -30,7 +31,7 @@ def _num(x: float | None, decimals: int) -> float | None:
     return None if x is None else round_key(x, decimals)
 
 
-def lora_stack_key(loras: list[LoraUse], decimals: int) -> str:
+def lora_stack_key(loras: Sequence[LoraUse], decimals: int) -> str:
     """Reachable, enabled LoRAs in position order as `name@strength`."""
     stack = sorted(
         (u for u in loras if u.reachable and u.enabled and u.position is not None),
@@ -74,7 +75,7 @@ def decode_config_key(key: str) -> dict[str, Any]:
     return dict(zip(CONFIG_KEY_FIELDS, json.loads(key), strict=True))
 
 
-def generation_key(api_prompt: dict[str, Any]) -> str:
+def generation_key(api_prompt: Mapping[str, Any]) -> str:
     """Shared by all images of one batch; the timestamp burst check relies on that."""
-    canonical = json.dumps(api_prompt, sort_keys=True, separators=(",", ":"))
+    canonical = json.dumps(dict(api_prompt), sort_keys=True, separators=(",", ":"))
     return xxhash.xxh3_64_hexdigest(canonical.encode())

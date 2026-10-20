@@ -7,12 +7,14 @@ from conftest import catalog_rows as rows
 from conftest import golden_png, library_snapshot, png_with_text, txt2img_png, write_file
 
 from comfylens import version
-from comfylens.config import Config, build_config
+from comfylens.config import Config
+from comfylens.index import IndexMode
 from comfylens.index import indexer as indexer_module
 from comfylens.index import worker as worker_module
 from comfylens.index.indexer import Indexer, IndexResult, IndexStatus, UnsafeLocation
 from comfylens.index.lock import IndexLock, IndexLocked
 from comfylens.paths import catalog_path, lock_path, thumb_path, thumbs_dir
+from comfylens.shell.settings import build_config
 
 write = write_file
 
@@ -83,7 +85,7 @@ def test_unchanged_files_are_skipped(
 
 def test_full_rereads_everything(library: Path, config: Config):
     run(library, config)
-    result = run(library, config, full=True)
+    result = run(library, config, mode=IndexMode.FULL)
     assert (result.changed, result.unchanged, result.thumbnails_written) == (3, 0, 0)
 
 
@@ -219,7 +221,7 @@ def test_one_bad_file_does_not_stop_the_run(library: Path, config: Config):
     assert (result.new, result.errors) == (5, 2)
     failed = rows(library, "SELECT rel_path, status, error FROM files WHERE status = 'error'")
     assert sorted(failed) == [
-        ("broken.png", "error", "ValueError: PNG has no IHDR chunk"),
+        ("broken.png", "error", "MetadataError: PNG has no IHDR chunk"),
         ("fake.jpg", "error", "UnsupportedFormat: not a PNG or JPEG file"),
     ]
     codes = rows(library, "SELECT DISTINCT code FROM warnings w JOIN files f ON f.id = w.file_id"
@@ -410,7 +412,12 @@ def test_reextraction_through_the_pool_matches_inline(
 def test_library_is_never_written(library: Path, config: Config):
     # Directory mtimes change when anything is created, renamed or deleted inside them.
     before = library_snapshot(library, relative=True)
-    for kwargs in ({}, {"full": True}, {"reextract_all": True}, {"workers": 2, "full": True}):
+    for kwargs in (
+        {},
+        {"mode": IndexMode.FULL},
+        {"mode": IndexMode.REEXTRACT},
+        {"workers": 2, "mode": IndexMode.FULL},
+    ):
         run(library, config, **kwargs)
     assert library_snapshot(library, relative=True) == before
 

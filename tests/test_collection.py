@@ -64,10 +64,10 @@ def test_create_get_update_delete(store: CollectionStore):
             title="  Fox  ",
             positive="a red fox",
             negative="blurry",
-            tags=[" Moody ", "moody", "Snow"],
+            tags=(" Moody ", "moody", "Snow"),
             settings={"steps": 20},
-            references=[ref],
-            attempts=[H1, ref],  # a reference is never also an attempt
+            references=(ref,),
+            attempts=(H1, ref),  # a reference is never also an attempt
         )
     )
     got = store.get(prompt_id)
@@ -82,7 +82,7 @@ def test_create_get_update_delete(store: CollectionStore):
     assert got["images"][0]["has_workflow"] and got["images"][0]["format"] == "png"
     assert got["images"][1]["format"] is None
 
-    assert store.update(prompt_id, PromptData(title="Fox 2", positive="a red fox", tags=["x"]))
+    assert store.update(prompt_id, PromptData(title="Fox 2", positive="a red fox", tags=("x",)))
     got = store.get(prompt_id)
     assert got is not None
     assert got["title"] == "Fox 2" and got["tags"] == ["x"]
@@ -99,9 +99,9 @@ def test_validation(store: CollectionStore):
     with pytest.raises(InvalidInput, match="title"):
         store.create(PromptData(title="   ", positive="x"))
     with pytest.raises(InvalidInput, match="not a content hash"):
-        store.create(PromptData(title="t", positive="x", attempts=["../etc"]))
+        store.create(PromptData(title="t", positive="x", attempts=("../etc",)))
     with pytest.raises(UnknownOriginal):
-        store.create(PromptData(title="t", positive="x", references=[H2]))
+        store.create(PromptData(title="t", positive="x", references=(H2,)))
     with pytest.raises(InvalidInput):
         normalize_tags(["a,b"])
     assert store.summaries() == []  # nothing half-written
@@ -109,7 +109,7 @@ def test_validation(store: CollectionStore):
 
 def test_links_and_saved_hashes(store: CollectionStore):
     ref = original(store)
-    a = store.create(PromptData(title="a", positive="a  red fox", references=[ref]))
+    a = store.create(PromptData(title="a", positive="a  red fox", references=(ref,)))
     b = store.create(PromptData(title="b", positive="a red fox"))
     assert store.saved_hashes() == {ref}
     assert store.link_attempts(b, [H1, H2, H1]) == 2
@@ -138,8 +138,8 @@ def test_revision_moves_on_every_write(store: CollectionStore):
 
 def test_summaries_filters(store: CollectionStore):
     ref = original(store)
-    store.create(PromptData(title="Fox", positive="a fox", tags=["snow"], model_family="flux"))
-    store.create(PromptData(title="Owl", positive="an owl", notes="100% night", references=[ref]))
+    store.create(PromptData(title="Fox", positive="a fox", tags=("snow",), model_family="flux"))
+    store.create(PromptData(title="Owl", positive="an owl", notes="100% night", references=(ref,)))
     assert [r["title"] for r in store.summaries()] == ["Owl", "Fox"]
     assert [r["title"] for r in store.summaries(q="snow")] == ["Fox"]  # tags match q
     assert [r["title"] for r in store.summaries(q="100%")] == ["Owl"]
@@ -163,7 +163,7 @@ def test_put_original_is_idempotent(store: CollectionStore):
 def test_garbage_collection(store: CollectionStore):
     used = original(store, b"used")
     orphan = original(store, b"orphan")
-    store.create(PromptData(title="t", positive="x", references=[used]))
+    store.create(PromptData(title="t", positive="x", references=(used,)))
     assert store.collect_garbage() == 0  # still within the grace period
     later = time.time() + GC_GRACE_SECONDS + 10
     assert store.collect_garbage(now=later) == 1

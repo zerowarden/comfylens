@@ -2,30 +2,34 @@
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 from comfylens.metadata.types import MAX_TEXT_BYTES, Kind, is_api_node
 from comfylens.warn import Code, Warn
 
 # What a key name claims its value is. Keys from other probes ("UserComment", ...) claim nothing.
-_KEY_CLAIMS: dict[str, Kind] = {
-    "prompt": "api_prompt",
-    "workflow": "workflow",
-    "parameters": "a1111",
-}
+_KEY_CLAIMS: Mapping[str, Kind] = MappingProxyType(
+    {
+        "prompt": "api_prompt",
+        "workflow": "workflow",
+        "parameters": "a1111",
+    }
+)
 _A1111 = re.compile(r"(?:^|\n)Steps: \d+, Sampler: ")
 API_NODE_SHARE = 0.8
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class Classified:
-    kinds: dict[str, Kind]
+    kinds: Mapping[str, Kind]
     api_prompt_key: str | None
     api_prompt: dict[str, Any] | None
     workflow_key: str | None
     workflow: dict[str, Any] | None
-    warnings: list[Warn]
+    warnings: tuple[Warn, ...]
 
 
 def base_key(key: str) -> str:
@@ -33,7 +37,7 @@ def base_key(key: str) -> str:
     return key.partition("#")[0]
 
 
-def shape_of(obj: Any) -> Kind:
+def shape_of(obj: object) -> Kind:
     if isinstance(obj, dict) and obj:
         nodes = sum(1 for v in obj.values() if is_api_node(v))
         if nodes >= 1 and nodes >= API_NODE_SHARE * len(obj):
@@ -43,7 +47,7 @@ def shape_of(obj: Any) -> Kind:
     return "json"
 
 
-def classify(texts: dict[str, str]) -> Classified:
+def classify(texts: Mapping[str, str]) -> Classified:
     read = {key: _read(key, text) for key, text in texts.items()}
     kinds: dict[str, Kind] = {key: kind for key, (kind, _) in read.items()}
     # Trust the shape over the name.
@@ -64,7 +68,7 @@ def classify(texts: dict[str, str]) -> Classified:
         read[api_key][1] if api_key else None,
         workflow_key,
         read[workflow_key][1] if workflow_key else None,
-        warnings,
+        tuple(warnings),
     )
 
 
@@ -77,10 +81,10 @@ def _read(key: str, text: str) -> tuple[Kind, dict[str, Any] | None]:
         return "oversized", None
     obj = _json(text)
     kind: Kind = "text" if obj is None else shape_of(obj)
-    return kind, obj if kind in ("api_prompt", "workflow") else None
+    return kind, obj if kind in ("api_prompt", "workflow") and isinstance(obj, dict) else None
 
 
-def _json(text: str) -> Any:
+def _json(text: str) -> object:
     try:
         # stdlib json accepts the NaN and Infinity that ComfyUI can emit.
         return json.loads(text)
@@ -88,7 +92,7 @@ def _json(text: str) -> Any:
         return None
 
 
-def _pick(kinds: dict[str, Kind], kind: Kind) -> str | None:
+def _pick(kinds: Mapping[str, Kind], kind: Kind) -> str | None:
     """The first key holding `kind`, preferring one whose name agrees with its shape."""
     keys = [k for k, v in kinds.items() if v == kind]
     agreeing = [k for k in keys if _KEY_CLAIMS.get(base_key(k)) == kind]

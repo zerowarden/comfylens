@@ -21,16 +21,17 @@ from conftest import (
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from comfylens.analytics import snapshot
 from comfylens.api import server as server_module
 from comfylens.api.app import create_app
 from comfylens.api.schemas import TRASH_BATCH
-from comfylens.config import Config, build_config
+from comfylens.config import Config
 from comfylens.index.file_ops import InvalidName, new_rel_path
-from comfylens.index.indexer import Indexer
+from comfylens.index.indexer import Indexer, IndexMode
 from comfylens.metadata import read_metadata
 from comfylens.metadata.jpeg import XMP_PREFIX
 from comfylens.paths import catalog_path
+from comfylens.shell import snapshot
+from comfylens.shell.settings import build_config
 
 T0 = 1_790_000_000
 
@@ -314,7 +315,7 @@ def test_other_sites_cannot_edit(client: TestClient, library: Path, origin: str)
     r = client.post("/api/images/tags", json={"ids": [file_id], "add": ["x"]}, headers=headers)
     assert r.status_code == 403
     assert (library / "a.png").is_file()
-    assert read_metadata((library / "a.png").read_bytes()).tags == []
+    assert read_metadata((library / "a.png").read_bytes()).tags == ()
 
 
 def test_the_dev_server_origin_can_edit(client: TestClient):
@@ -410,7 +411,10 @@ def test_tag(client: TestClient, library: Path, config: Config):
         "failed": [],
     }
     # In the file, which keeps its modification time (it may be the generation time) and mode.
-    assert read_metadata((library / "a.png").read_bytes()).tags == ["fox", "red fox"]
+    assert read_metadata((library / "a.png").read_bytes()).tags == (
+        "fox",
+        "red fox",
+    )
     after = (library / "a.png").stat()
     assert (after.st_mtime_ns, after.st_mode) == (before.st_mtime_ns, before.st_mode)
     # In the snapshot, with each file's identity unchanged.
@@ -435,7 +439,7 @@ def test_tag(client: TestClient, library: Path, config: Config):
     }
     assert_index_finds_nothing_to_do(library, config)
     # A full re-read finds them in the files.
-    Indexer(library, config, workers=1).run(full=True)
+    Indexer(library, config, workers=1).run(mode=IndexMode.FULL)
     assert catalog_rows(library, "SELECT file_id, tag FROM tags ORDER BY file_id, tag") == [
         (a, "fox"),
         (a, "red fox"),

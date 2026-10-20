@@ -3,9 +3,11 @@ from typing import Literal
 import polars as pl
 import pytest
 
-from comfylens.analytics.prompts import Side, analyze_prompts, build_prompt_frames
-from comfylens.config import PromptsConfig, build_config
+from comfylens.analytics.prompts import Side, analyze_prompts
+from comfylens.config import PromptsConfig
 from comfylens.extract.normalize import prompt_key
+from comfylens.shell.prompts import build_prompt_frames
+from comfylens.shell.settings import build_config
 
 TEMPLATE = "Preserve the subject's identity and pose."
 

@@ -5,6 +5,8 @@ import json
 import os
 import re
 import sqlite3
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import Any
 from urllib.parse import quote
 
@@ -28,6 +30,7 @@ from comfylens.api.schemas import (
     TagResponse,
     TrashRequest,
     TrashResponse,
+    filters_record,
 )
 from comfylens.api.server import (
     IMMUTABLE,
@@ -47,14 +50,16 @@ from comfylens.paths import thumb_path, thumbs_dir
 router = APIRouter(prefix="/api/images")
 thumbs_router = APIRouter()
 
-_SORT_COLUMNS = {
-    "generated_at": "generated_at",
-    "rel_path": "rel_path",
-    "family": "model_family",
-    "steps": "steps",
-    "cfg": "cfg",
-}
-_ITEM_COLUMNS = [
+_SORT_COLUMNS: Mapping[str, str] = MappingProxyType(
+    {
+        "generated_at": "generated_at",
+        "rel_path": "rel_path",
+        "family": "model_family",
+        "steps": "steps",
+        "cfg": "cfg",
+    }
+)
+_ITEM_COLUMNS = (
     "id",
     "content_hash",
     "rel_path",
@@ -65,7 +70,7 @@ _ITEM_COLUMNS = [
     "timestamp_suspect",
     "saved",
     "tags",
-]
+)
 _THUMB_NAME = re.compile(HASH_RE + r"\.webp")
 # The detail payload uses the dataclass field name `index`, the table column `stage_index`.
 _STAGE_SELECT = ", ".join(
@@ -75,7 +80,7 @@ _LORA_SELECT = ", ".join(LORA_COLUMNS)
 
 
 def _sorted(server: Server, query: ImagesQuery | IdsQuery) -> pl.DataFrame:
-    files = filter_files(server.store.current, query.filters, server)
+    files = filter_files(server.store.current, filters_record(query.filters), server)
     sort: Sort = query.sort
     column = _SORT_COLUMNS[sort.key]
     # Ties are broken by id, in the same direction.
@@ -109,7 +114,7 @@ def _file_row(conn: sqlite3.Connection, raw_id: str) -> dict[str, Any]:
 _BUSY = "the catalog is busy with an index run; try again"
 
 
-def _failures(failed: list[tuple[int, str]]) -> list[dict[str, Any]]:
+def _failures(failed: Sequence[tuple[int, str]]) -> list[dict[str, Any]]:
     return [{"id": i, "message": m} for i, m in failed]
 
 
@@ -132,6 +137,28 @@ def tag(body: TagRequest, request: Request) -> dict[str, Any]:
         raise ApiError(503, "catalog_busy", _BUSY) from e
     tagged = [{"id": i, "tags": t} for i, t in result.tags.items()]
     return {"tagged": tagged, "failed": _failures(result.failed)}
+
+
+def _nodes(prompt: str | None, reachable: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The API prompt's nodes, with the title and reachability the detail panel shows."""
+    if not prompt:
+        return []
+    nodes = []
+    for node_id, node in stored_json(prompt).items():
+        if not isinstance(node, dict):
+            continue
+        meta = node.get("_meta")
+        title = meta.get("title") if isinstance(meta, dict) else None
+        nodes.append(
+            {
+                "id": node_id,
+                "class_type": str(node.get("class_type", "")),
+                "title": title if isinstance(title, str) else None,
+                "reachable": bool(reachable.get(node_id, False)),
+                "inputs": node.get("inputs") if isinstance(node.get("inputs"), dict) else {},
+            }
+        )
+    return nodes
 
 
 @router.get("/{raw_id}", response_model=ImageDetail)
@@ -175,22 +202,7 @@ def detail(raw_id: str, request: Request) -> dict[str, Any]:
             "SELECT prompt_json FROM raw_metadata WHERE file_id = ?", (file_id,)
         ).fetchone()
 
-    nodes = []
-    if prompt and prompt[0]:
-        for node_id, node in stored_json(prompt[0]).items():
-            if not isinstance(node, dict):
-                continue
-            meta = node.get("_meta")
-            title = meta.get("title") if isinstance(meta, dict) else None
-            nodes.append(
-                {
-                    "id": node_id,
-                    "class_type": str(node.get("class_type", "")),
-                    "title": title if isinstance(title, str) else None,
-                    "reachable": bool(reachable.get(node_id, False)),
-                    "inputs": node.get("inputs") if isinstance(node.get("inputs"), dict) else {},
-                }
-            )
+    nodes = _nodes(prompt[0] if prompt else None, reachable)
     for lora in loras:
         lora["enabled"], lora["reachable"] = bool(lora["enabled"]), bool(lora["reachable"])
     gen = gens[0] if gens else None

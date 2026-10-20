@@ -77,14 +77,14 @@ def test_model_sampling_shift(config):
     )
     e = g.extract(config)
     assert e.shift == 3.1
-    assert e.warnings == []
+    assert e.warnings == ()
 
 
 def test_model_sampling_flux_sets_no_shift(config):
     g = with_chain(("20", "ModelSamplingFlux", {"max_shift": 1.15, "base_shift": 0.5}))
     e = g.extract(config)
     assert e.shift is None
-    assert e.warnings == []
+    assert e.warnings == ()
 
 
 def test_unknown_patch_with_model_input_is_followed(config):

@@ -1,8 +1,9 @@
 """The FastAPI application: JSON API, thumbnails and the built frontend."""
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import MappingProxyType
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -91,12 +92,16 @@ async def _internal(_request: Request, e: Exception) -> JSONResponse:
     return error_response(500, "internal", describe(e))
 
 
-_ERROR_HANDLERS: dict[type[Exception], Callable[..., Awaitable[JSONResponse]]] = {
-    ApiError: _api_error,
-    StarletteHTTPException: _http_error,
-    RequestValidationError: _invalid,
-    Exception: _internal,
-}
+_ERROR_HANDLERS: Mapping[type[Exception], Callable[..., Awaitable[JSONResponse]]] = (
+    MappingProxyType(
+        {
+            ApiError: _api_error,
+            StarletteHTTPException: _http_error,
+            RequestValidationError: _invalid,
+            Exception: _internal,
+        }
+    )
+)
 
 
 def _mount_frontend(app: FastAPI, web_dir: Path | None) -> None:

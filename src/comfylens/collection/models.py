@@ -1,9 +1,9 @@
 """Models and constants shared by the API, the collection archive, the store and analytics."""
 
-from dataclasses import dataclass
-from typing import Annotated, Any, Literal
-
-from pydantic import BaseModel, Field
+from collections.abc import Mapping
+from dataclasses import dataclass, fields
+from types import MappingProxyType
+from typing import Any, Literal
 
 Role = Literal["reference", "attempt"]
 OriginalFormat = Literal["png", "jpeg", "webp"]
@@ -11,19 +11,22 @@ OriginalFormat = Literal["png", "jpeg", "webp"]
 # A content hash: xxh3-128 as 32 lowercase hex digits. Thumbnails and originals are named by it.
 HASH_RE = r"[0-9a-f]{32}"
 HASH_PATTERN = f"^{HASH_RE}$"
-Hash = Annotated[str, Field(pattern=HASH_PATTERN)]
-EXTENSIONS: dict[str, str] = {"png": "png", "jpeg": "jpg", "webp": "webp"}
+# Validation happens where values enter the API or archive; models stay plain records.
+type Hash = str
+EXTENSIONS: Mapping[str, str] = MappingProxyType({"png": "png", "jpeg": "jpg", "webp": "webp"})
 MAX_TITLE = 200
 MAX_TAG = 40
 
 
-class SavedLora(BaseModel):
+@dataclass(frozen=True, slots=True)
+class SavedLora:
     name: str
     strength_model: float | None = None
     strength_clip: float | None = None
 
 
-class PromptSettings(BaseModel):
+@dataclass(frozen=True, slots=True)
+class PromptSettings:
     """Generation settings as far as they are known; every field may be missing."""
 
     base_model: str | None = None
@@ -35,12 +38,12 @@ class PromptSettings(BaseModel):
     denoise: float | None = None
     guidance: float | None = None
     shift: float | None = None
-    loras: list[SavedLora] = []
+    loras: tuple[SavedLora, ...] = ()
 
 
 # The scalar keys of a settings mapping, in presentation order; `loras` is the list beside them.
-PROMPT_SETTING_KEYS: tuple[str, ...] = tuple(PromptSettings.model_fields)  # type: ignore[attr-defined]
-SAVED_LORA_KEYS: tuple[str, ...] = tuple(SavedLora.model_fields)  # type: ignore[attr-defined]
+PROMPT_SETTING_KEYS: tuple[str, ...] = tuple(f.name for f in fields(PromptSettings))
+SAVED_LORA_KEYS: tuple[str, ...] = tuple(f.name for f in fields(SavedLora))
 
 
 def saved_lora(

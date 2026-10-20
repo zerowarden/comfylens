@@ -4,8 +4,8 @@ import polars as pl
 import pytest
 
 from comfylens.analytics.distinctive import distinctive_terms
-from comfylens.analytics.prompts import build_prompt_frames
-from comfylens.config import build_config
+from comfylens.shell.prompts import build_prompt_frames
+from comfylens.shell.settings import build_config
 
 ALPHA0 = 500.0
 

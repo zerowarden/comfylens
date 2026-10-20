@@ -2,8 +2,9 @@ import re
 import time
 from datetime import datetime
 
-from comfylens.config import FilenamePattern, build_config
+from comfylens.config import FilenamePattern
 from comfylens.index.timestamps import burst_clusters, generated_at
+from comfylens.shell.settings import build_config
 
 S = 1_000_000_000  # one second in ns
 

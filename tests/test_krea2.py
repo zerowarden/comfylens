@@ -3,6 +3,7 @@
 import pytest
 from graph_builder import KREA2_SYSTEM, krea2_api, krea2_turbo
 
+from comfylens.extract import text_encoder
 from comfylens.warn import INFORMATIONAL_CODES, Code
 
 
@@ -13,7 +14,7 @@ def codes(e):
 def test_krea2_turbo_plain(config):
     _graph, reach, e = krea2_turbo().run(config)
     assert e.model_family == "krea-2"
-    assert (e.base_model, e.text_encoder, e.clip_type, e.vae) == (
+    assert (e.base_model, text_encoder(e), e.clip_type, e.vae) == (
         "krea2_turbo_fp8_scaled",
         "qwen3vl_4b_fp8_scaled",
         "krea2",
@@ -54,7 +55,7 @@ def test_krea2_turbo_with_prompt_rewrite(config):
 def test_krea2_api_node(config):
     e = krea2_api().extract(config)
     assert e.model_family == "krea-2-api"
-    assert e.stages == [] and e.base_model is None
+    assert e.stages == () and e.base_model is None
     assert e.positive_prompt == "high fashion editorial close-up portrait"
     assert e.negative_prompt is None
     assert codes(e) == [(Code.NO_SAMPLER, None)]

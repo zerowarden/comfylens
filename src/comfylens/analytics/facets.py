@@ -17,12 +17,6 @@ def _counts(values: pl.Series) -> list[dict[str, Any]]:
 
 
 def facets(snap: Snapshot) -> dict[str, Any]:
-    # Read the cache before the frames: an edit patches the frames, then replaces the cache, so
-    # a result computed from frames older than this cache can only land in a discarded one.
-    cache = snap.facets_cache
-    cached = cache.get("facets")
-    if cached is not None:
-        return cached  # type: ignore[return-value]
     images = snap.images
     gens = images.filter(pl.col("has_generation"))
     lora_files = snap.loras.group_by("name").agg(pl.col("file_id").n_unique().alias("count"))
@@ -42,5 +36,4 @@ def facets(snap: Snapshot) -> dict[str, Any]:
             name: {"min": gens[name].min(), "max": gens[name].max()} for name in RANGE_FIELDS
         },
     }
-    cache["facets"] = result
     return result

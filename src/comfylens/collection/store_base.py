@@ -8,11 +8,12 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from comfylens.collection.models import HASH_RE, MAX_TAG
@@ -45,7 +46,7 @@ class UnknownOriginal(LookupError):
     """A reference names an image that is not in the collection."""
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class PromptData:
     """The editable fields of a saved prompt."""
 
@@ -55,10 +56,10 @@ class PromptData:
     notes: str = ""
     source_url: str | None = None
     model_family: str | None = None
-    tags: list[str] = field(default_factory=list)
-    settings: dict[str, Any] = field(default_factory=dict)
-    references: list[str] = field(default_factory=list)  # content hashes, in order
-    attempts: list[str] = field(default_factory=list)  # linked in addition to existing ones
+    tags: tuple[str, ...] = ()
+    settings: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    references: tuple[str, ...] = ()  # content hashes, in order
+    attempts: tuple[str, ...] = ()  # linked in addition to existing ones
 
 
 def key_hex(key: int | None) -> str | None:
@@ -69,7 +70,7 @@ def _key_int(text: str | None) -> int | None:
     return None if text is None else int(text, 16)
 
 
-def normalize_tags(tags: list[str]) -> list[str]:
+def normalize_tags(tags: Sequence[str]) -> tuple[str, ...]:
     """Trimmed, lowercased, inner whitespace collapsed; duplicates dropped, order kept."""
     out: list[str] = []
     for raw in tags:
@@ -80,14 +81,14 @@ def normalize_tags(tags: list[str]) -> list[str]:
             raise InvalidInput(f"tag {raw!r}: at most {MAX_TAG} characters and no commas")
         if tag not in out:
             out.append(tag)
-    return out
+    return tuple(out)
 
 
-def _check_hashes(hashes: list[str]) -> list[str]:
+def _check_hashes(hashes: Sequence[str]) -> tuple[str, ...]:
     for h in hashes:
         if not HASH.fullmatch(h):
             raise InvalidInput(f"{h!r} is not a content hash")
-    return list(dict.fromkeys(hashes))
+    return tuple(dict.fromkeys(hashes))
 
 
 def _now() -> int:

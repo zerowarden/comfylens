@@ -22,7 +22,7 @@ class CannotTag(ValueError):
 _FOREIGN = "the file already holds XMP metadata from another program"
 _PNG_XMP = XMP_KEYWORD.encode() + b"\0"
 _APP1 = 0xE1
-_LEADING = {*range(0xE0, 0xF0), 0xFE}  # APPn and COM
+_LEADING = frozenset({*range(0xE0, 0xF0), 0xFE})  # APPn and COM
 
 
 def hash_content(data: bytes) -> str:

@@ -120,7 +120,7 @@ def _collection_with_a_prompt() -> None:
 
     store = CollectionStore(collection_dir())
     ref = store.put_original(png_with_text({}), "png", 32, 32, None, None)
-    store.create(PromptData(title="Fox", positive="a fox", references=[ref]))
+    store.create(PromptData(title="Fox", positive="a fox", references=(ref,)))
 
 
 def test_serve_takes_the_next_free_port(tmp_path: Path, monkeypatch):

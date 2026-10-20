@@ -9,7 +9,7 @@ import polars as pl
 from comfylens.analytics.categorical import seed_stats, tag_counts, value_counts
 from comfylens.analytics.loras import LoraKey, lora_table, top_values
 from comfylens.analytics.numeric import HistogramSpec, numeric_stats
-from comfylens.analytics.scope import Resolved
+from comfylens.analytics.scope import Resolved, groups
 from comfylens.analytics.snapshot import Snapshot
 from comfylens.config import AnalysisConfig
 from comfylens.extract import decode_config_key
@@ -90,4 +90,4 @@ def compute_stats(
         built = {name: build(rows, uses) for name, build in wanted.items()}
         return {"family": group, "images": rows.height, **built}
 
-    return [block(group, rows) for group, rows in resolved.groups()]
+    return [block(group, rows) for group, rows in groups(resolved)]

@@ -5,7 +5,8 @@ language and translated keyword. Its text is written as UTF-8 (JSON from json.du
 """
 
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
 
 from comfylens.metadata.png import SIGNATURE, chunk_bytes, png_chunks, text_chunk
 from comfylens.metadata.types import Truncated
@@ -54,8 +55,10 @@ def _itxt(rest: bytes, text: bytes) -> bytes:
 
 
 # What follows the keyword's NUL, by chunk type, from the old remainder and the new text.
-_REBUILD: dict[bytes, Callable[[bytes, bytes], bytes]] = {
-    b"tEXt": lambda _rest, text: text,
-    b"zTXt": lambda _rest, text: b"\0" + zlib.compress(text),  # compression method 0: zlib
-    b"iTXt": _itxt,
-}
+_REBUILD: Mapping[bytes, Callable[[bytes, bytes], bytes]] = MappingProxyType(
+    {
+        b"tEXt": lambda _rest, text: text,
+        b"zTXt": lambda _rest, text: b"\0" + zlib.compress(text),  # compression method 0
+        b"iTXt": _itxt,
+    }
+)

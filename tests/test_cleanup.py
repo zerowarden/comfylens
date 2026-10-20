@@ -8,17 +8,17 @@ from comfylens.extract.cleanup import (
     Cleanup,
     clean_prompt,
     clean_workflow,
+    has_cleanup,
     mirrored,
     plan_cleanup,
 )
-from comfylens.extract.pipeline import extract_outcome
+from comfylens.extract.pipeline import extract_prompt
 
 POWER = "Power Lora Loader (rgthree)"
 
 
 def plan(prompt: dict[str, Any], config: Config) -> Cleanup:
-    out = extract_outcome(prompt, config)
-    assert out.graph is not None and out.reach is not None
+    out = extract_prompt(prompt, config)
     return plan_cleanup(out.graph, out.reach)
 
 
@@ -83,7 +83,7 @@ def test_the_golden_unused_lora_leaves_both_documents(config: Config):
     assert node_29["outputs"][0]["links"] == [66]
     assert len(cleaned["links"]) == len(workflow["links"]) - 1
     # Cleaning again changes nothing.
-    assert not mirrored(cleaned, plan(clean_prompt(prompt, cleanup), config))
+    assert not has_cleanup(mirrored(cleaned, plan(clean_prompt(prompt, cleanup), config)))
 
 
 def test_only_dangling_unreachable_loras_go(config: Config):

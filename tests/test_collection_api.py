@@ -2,6 +2,7 @@ import io
 import shutil
 import sqlite3
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -155,7 +156,7 @@ def test_saved_prompt_filter_and_counts(client: TestClient):
 def test_saved_prompt_filter_before_prompt_frames(client: TestClient):
     ids = ids_by_path(client)
     prompt = save_from_library(client, ids["fox1.png"])
-    server_of(client).store.current.prompts = None  # as during warm-up
+    server_of(client).store.patch(lambda snap: replace(snap, prompts=None))  # warm-up
     assert saved_paths(client, {"saved_prompt": prompt["id"]}) == {"fox1.png", "fox1b.png"}
     assert client.get("/api/collection/prompts").json()["items"][0]["library_count"] is None
 

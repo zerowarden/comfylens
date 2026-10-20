@@ -1,6 +1,5 @@
 """Catalog writes. Called from the indexer thread, inside transactions; file_ops reuses
 `delete_files` and `replace_tags`.
-
 Each INSERT derives its column list from the named tuple below, so reordering a value tuple
 and its columns at the same time is impossible. test_schema_sync checks those tuples against
 the dataclasses and db/schema.sql.
@@ -8,12 +7,20 @@ the dataclasses and db/schema.sql.
 
 import json
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import fields
+from types import MappingProxyType
 from typing import Any
 
 from comfylens.db import chunks, placeholders
-from comfylens.extract import Extraction, LoraUse, SamplerStage
+from comfylens.extract import (
+    Extraction,
+    LoraUse,
+    SamplerStage,
+    primary,
+    stage_prompts,
+    text_encoder,
+)
 from comfylens.index.worker import Extracted, ParsedFile
 from comfylens.warn import EXTRACTION_CODES, Warn
 
@@ -102,7 +109,7 @@ LORA_COLUMNS = (
     "reachable",
 )
 # SamplerStage names the column `stage_index`; every other field name is a column name.
-SAMPLER_STAGE_RENAMES = {"index": "stage_index"}
+SAMPLER_STAGE_RENAMES: Mapping[str, str] = MappingProxyType({"index": "stage_index"})
 
 
 def _insert_sql(table: str, columns: tuple[str, ...]) -> str:
@@ -112,11 +119,10 @@ def _insert_sql(table: str, columns: tuple[str, ...]) -> str:
 
 
 def _by_column(
-    values: dict[str, Any], renames: dict[str, str], columns: tuple[str, ...]
+    values: Mapping[str, Any], renames: Mapping[str, str], columns: tuple[str, ...]
 ) -> tuple[Any, ...]:
-    for before, after in renames.items():
-        values[after] = values.pop(before)
-    return tuple(values[column] for column in columns)
+    renamed = {renames.get(name, name): value for name, value in values.items()}
+    return tuple(renamed[column] for column in columns)
 
 
 def _dataclass_values(instance: Any) -> dict[str, Any]:
@@ -252,11 +258,11 @@ def _lora_values(u: LoraUse) -> tuple[Any, ...]:
 
 
 def _insert_generation(conn: sqlite3.Connection, file_id: int, x: Extraction) -> None:
-    p = x.primary
+    p = primary(x)
     values: dict[str, Any] = {
         "model_family": x.model_family,
         "base_model": x.base_model,
-        "text_encoder": x.text_encoder,
+        "text_encoder": text_encoder(x),
         "clip_type": x.clip_type,
         "vae": x.vae,
         "seed": _seed(p.seed) if p else None,
@@ -272,7 +278,7 @@ def _insert_generation(conn: sqlite3.Connection, file_id: int, x: Extraction) ->
         "batch_size": x.batch_size,
         "positive_prompt": x.positive_prompt,
         "negative_prompt": x.negative_prompt,
-        "stage_prompts": x.stage_prompts,
+        "stage_prompts": stage_prompts(x),
         "lora_stack_key": x.lora_stack_key,
         "config_key": x.config_key,
         "generation_key": x.generation_key,

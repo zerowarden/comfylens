@@ -20,7 +20,7 @@ FRONTEND_SOURCES := $(shell find frontend/src -type f) frontend/index.html \
 	frontend/package.json frontend/vite.config.ts $(wildcard frontend/tsconfig*.json)
 
 .DEFAULT_GOAL := run
-.PHONY: help run serve dev install build index report test lint check synthetic \
+.PHONY: help run serve dev install build index report test lint check check-py synthetic \
 	docker docker-build docker-down docker-logs clean
 
 help: ## List targets
@@ -67,6 +67,12 @@ lint: $(NODE_MODULES) ## ruff, pyright, ESLint and Prettier
 	$(PNPM) run lint
 
 check: lint test ## Everything CI would run
+
+check-py: ## Python lint, format, types and tests only
+	uv run ruff check src tests
+	uv run ruff format --check src tests
+	uv run pyright
+	uv run pytest -q
 
 synthetic: ## Write N synthetic images to SYNTHETIC
 	uv run python scripts/make_synthetic_library.py $(N) "$(SYNTHETIC)"

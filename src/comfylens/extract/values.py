@@ -5,7 +5,7 @@ from typing import Any
 
 from comfylens.extract.constants import source_literal
 from comfylens.extract.registry import Entry, Role
-from comfylens.graph import Graph, Link, Node
+from comfylens.graph import Graph, Link, Node, input_literal
 
 
 def as_int(value: Any) -> int | None:
@@ -57,4 +57,4 @@ def read_float(graph: Graph, node: Node, entry: Entry, field: str) -> float | No
 
 def read_str(node: Node, entry: Entry, field: str) -> str | None:
     name = entry.fields.get(field)
-    return as_str(node.literal(name)) if name else None
+    return as_str(input_literal(node, name)) if name else None

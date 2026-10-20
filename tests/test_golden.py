@@ -15,6 +15,7 @@ from conftest import GOLDEN, load_golden, png_with_text
 
 from comfylens.analytics.text import sentences
 from comfylens.config import Config
+from comfylens.extract import text_encoder
 from comfylens.extract.pipeline import Analysis, analyze
 from comfylens.index.worker import Job, ParsedFile, Settings, process_file
 from comfylens.inspect_data import to_dict
@@ -66,7 +67,7 @@ def test_key_values_through_the_index_worker(worked: ParsedFile):
     assert "21" not in {n for n, _, _ in worked.extracted.nodes}
 
     assert (e.model_family, e.base_model) == ("qwen-image-2.1", "qwen_image_2.1_int8_convrot")
-    assert (e.text_encoder, e.clip_type, e.vae) == (
+    assert (text_encoder(e), e.clip_type, e.vae) == (
         "qwen3vl_8b_int8_convrot",
         "qwen_image",
         "qwen_image_2.1_vae_bf16",

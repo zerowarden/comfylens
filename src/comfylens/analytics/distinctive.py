@@ -1,11 +1,12 @@
 """Distinctive terms: what sets a selection apart from the rest of the filtered set.
-
 Terms are ranked by the z-scored log-odds ratio with an informative Dirichlet prior (Monroe,
 Colaresi & Quinn 2008, Political Analysis 16(4)). The prior is the group's whole-library term
 counts scaled to alpha0 pseudo-counts; unlike raw frequency ratios, it does not over-rank
 rare terms.
 """
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 import polars as pl
@@ -13,7 +14,9 @@ import polars as pl
 from comfylens.analytics.prompts import By, PromptFrames, Side, document_weight, with_keys
 
 TOP_DISTINCTIVE = 25
-KINDS = {"phrases": "phrase", "unigrams": "1g", "bigrams": "2g", "trigrams": "3g"}
+KINDS: Mapping[str, str] = MappingProxyType(
+    {"phrases": "phrase", "unigrams": "1g", "bigrams": "2g", "trigrams": "3g"}
+)
 _EPSILON = 1e-9
 
 

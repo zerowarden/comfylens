@@ -2,6 +2,7 @@ import shutil
 import sqlite3
 import threading
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -212,12 +213,13 @@ def test_similar_sentence_clusters_filter_images(tmp_path: Path, config: Config)
         assert sorted(i["rel_path"] for i in page["items"]) == ["fox1.png", "fox2.png"]
 
         # While prompt frames are not ready the filter matches nothing, not everything.
-        snap = server_of(c).store.current
-        frames, snap.prompts = snap.prompts, None
+        store = server_of(c).store
+        frames = store.current.prompts
+        store.patch(lambda snap: replace(snap, prompts=None))
         try:
             assert c.post("/api/images/query", json=filter_body).json()["total"] == 0
         finally:
-            snap.prompts = frames
+            store.patch(lambda snap: replace(snap, prompts=frames))
 
 
 def test_prompt_frames_arrival_bumps_the_snapshot(client: TestClient):
@@ -231,14 +233,15 @@ def test_prompt_frames_arrival_bumps_the_snapshot(client: TestClient):
 
 
 def test_prompts_warming(client: TestClient):
-    snap = server_of(client).store.current
-    frames, snap.prompts = snap.prompts, None
+    store = server_of(client).store
+    frames = store.current.prompts
+    store.patch(lambda snap: replace(snap, prompts=None))
     try:
         r = client.post("/api/prompts", json={})
         assert r.status_code == 503
         assert r.json()["warming"] is True and r.json()["error"]["code"] == "warming"
     finally:
-        snap.prompts = frames
+        store.patch(lambda snap: replace(snap, prompts=frames))
 
 
 def test_detail_of_the_reference_file(client: TestClient):
@@ -543,10 +546,11 @@ def test_distinctive_terms(client: TestClient):
 
 
 def test_distinctive_terms_warming(client: TestClient):
-    snap = server_of(client).store.current
-    frames, snap.prompts = snap.prompts, None
+    store = server_of(client).store
+    frames = store.current.prompts
+    store.patch(lambda snap: replace(snap, prompts=None))
     try:
         r = client.post("/api/prompts/distinctive", json={"selection": [1]})
         assert r.status_code == 503 and r.json()["warming"] is True
     finally:
-        snap.prompts = frames
+        store.patch(lambda snap: replace(snap, prompts=frames))
